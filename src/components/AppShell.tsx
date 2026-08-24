@@ -5,11 +5,13 @@ import { useQueryClient } from "@tanstack/react-query";
 import { LogOut } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
+import { NotificationsBell } from "@/components/NotificationsBell";
 
 const NAV_ITEMS = [
   { to: "/club", label: "Club" },
   { to: "/effectif", label: "Effectif" },
   { to: "/tactique", label: "Tactique" },
+  { to: "/entrainement", label: "Entraînement" },
   { to: "/matchs", label: "Matchs" },
   { to: "/transferts", label: "Transferts" },
   { to: "/finances", label: "Finances" },
@@ -45,10 +47,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </Link>
             ))}
           </nav>
-          <Button variant="ghost" size="sm" onClick={handleSignOut}>
-            <LogOut className="size-4" />
-            <span className="hidden sm:inline">Quitter</span>
-          </Button>
+          <div className="flex items-center gap-1">
+            <NotificationsBell />
+            <Button variant="ghost" size="sm" onClick={handleSignOut}>
+              <LogOut className="size-4" />
+              <span className="hidden sm:inline">Quitter</span>
+            </Button>
+          </div>
         </div>
       </header>
       <main className="mx-auto max-w-5xl px-4 py-6">{children}</main>
