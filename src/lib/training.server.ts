@@ -13,8 +13,10 @@ import { computeMarketValue, computeOverall } from "@/engine/player-generator";
 import type { GeneratedPlayerAttributes } from "@/engine/player-generator";
 import type { PositionCode } from "@/engine/positions";
 import type { RNG } from "@/engine/rng";
+import type { Database } from "@/integrations/supabase/types";
 
 type Admin = typeof supabaseAdmin;
+type AttrUpdate = Database["public"]["Tables"]["player_attributes"]["Update"];
 
 export function isTrainingFocus(v: string): v is TrainingFocus {
   return (TRAINING_FOCI as readonly string[]).includes(v);
@@ -108,11 +110,14 @@ export async function applyWeeklyTraining(
 
     if (bumpEntries.length > 0) {
       const merged: Record<string, unknown> = { ...attrRow };
-      delete merged.player_id;
+      delete merged["player_id"];
       for (const [attr, inc] of bumpEntries) {
         merged[attr] = Math.min(99, ((merged[attr] as number) ?? 0) + inc);
       }
-      await admin.from("player_attributes").update(merged).eq("player_id", player.id);
+      await admin
+        .from("player_attributes")
+        .update(merged as AttrUpdate)
+        .eq("player_id", player.id);
 
       newOverall = computeOverall(
         player.primary_position as PositionCode,
