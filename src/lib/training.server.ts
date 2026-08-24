@@ -4,10 +4,8 @@
 import type { supabaseAdmin } from "@/integrations/supabase/client.server";
 import {
   weeklyTraining,
-  TRAINING_FOCI,
-  TRAINING_INTENSITIES,
-  type TrainingFocus,
-  type TrainingIntensity,
+  isTrainingFocus,
+  isTrainingIntensity,
 } from "@/engine/training";
 import { computeMarketValue, computeOverall } from "@/engine/player-generator";
 import type { GeneratedPlayerAttributes } from "@/engine/player-generator";
@@ -17,14 +15,6 @@ import type { Database } from "@/integrations/supabase/types";
 
 type Admin = typeof supabaseAdmin;
 type AttrUpdate = Database["public"]["Tables"]["player_attributes"]["Update"];
-
-export function isTrainingFocus(v: string): v is TrainingFocus {
-  return (TRAINING_FOCI as readonly string[]).includes(v);
-}
-
-export function isTrainingIntensity(v: string): v is TrainingIntensity {
-  return (TRAINING_INTENSITIES as readonly string[]).includes(v);
-}
 
 function ageAt(birthDate: string, refDate: string): number {
   const birth = new Date(`${birthDate}T00:00:00Z`);

@@ -3,7 +3,7 @@
 
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { isTrainingFocus, isTrainingIntensity } from "./training.server";
+import { isTrainingFocus, isTrainingIntensity } from "@/engine/training";
 
 interface TrainingEntry {
   playerId: string;
@@ -24,25 +24,19 @@ export const getTrainingSetup = createServerFn({ method: "GET" })
     const gameDate =
       (club.game_worlds as { game_date: string } | null)?.game_date ?? "2026-08-01";
 
-    const [{ data: players }, { data: training }] = await Promise.all([
-      context.supabase
-        .from("players")
-        .select("id, first_name, last_name, birth_date, primary_position, overall, form, fatigue")
-        .eq("club_id", club.id)
-        .order("overall", { ascending: false }),
-      context.supabase
-        .from("player_training")
-        .select("player_id, focus, intensity")
-        .in(
-          "player_id",
-          (
-            await context.supabase
-              .from("players")
-              .select("id")
-              .eq("club_id", club.id)
-          ).data?.map((p) => p.id) ?? [],
-        ),
-    ]);
+    const { data: players } = await context.supabase
+      .from("players")
+      .select("id, first_name, last_name, birth_date, primary_position, overall, form, fatigue")
+      .eq("club_id", club.id)
+      .order("overall", { ascending: false });
+
+    const ids = (players ?? []).map((p) => p.id);
+    const { data: training } = ids.length
+      ? await context.supabase
+          .from("player_training")
+          .select("player_id, focus, intensity")
+          .in("player_id", ids)
+      : { data: [] };
 
     const trainingByPlayer = new Map(
       (training ?? []).map((t) => [t.player_id, { focus: t.focus, intensity: t.intensity }]),

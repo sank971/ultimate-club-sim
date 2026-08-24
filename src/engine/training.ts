@@ -31,6 +31,14 @@ export const TRAINING_INTENSITIES: readonly TrainingIntensity[] = [
   "intense",
 ];
 
+export function isTrainingFocus(v: string): v is TrainingFocus {
+  return (TRAINING_FOCI as readonly string[]).includes(v);
+}
+
+export function isTrainingIntensity(v: string): v is TrainingIntensity {
+  return (TRAINING_INTENSITIES as readonly string[]).includes(v);
+}
+
 /** Attributs travaillés par axe d'entraînement (colonnes player_attributes). */
 export const FOCUS_ATTRIBUTES: Record<TrainingFocus, readonly string[]> = {
   balanced: ["technique", "passing", "stamina", "decisions", "first_touch"],
