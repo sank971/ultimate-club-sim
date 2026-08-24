@@ -57,7 +57,6 @@ interface SquadPlayer {
   id: string;
   first_name: string;
   last_name: string;
-  age: number;
   primary_position: string;
   secondary_positions: unknown;
   overall: number;

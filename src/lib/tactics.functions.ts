@@ -28,7 +28,7 @@ export const getTacticsSetup = createServerFn({ method: "GET" })
         context.supabase
           .from("players")
           .select(
-            "id, first_name, last_name, age, primary_position, secondary_positions, overall, condition, form, market_value",
+            "id, first_name, last_name, birth_date, primary_position, secondary_positions, overall, condition, form, market_value",
           )
           .eq("club_id", club.id)
           .order("overall", { ascending: false }),
