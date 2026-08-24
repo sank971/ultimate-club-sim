@@ -132,6 +132,7 @@ function LeagueView() {
           <MatchCard
             key={m.id}
             match={m}
+            userClubId={data.clubId}
             highlight={m.home_club_id === data.clubId || m.away_club_id === data.clubId}
             open={openMatchId === m.id}
             onToggle={() => setOpenMatchId(openMatchId === m.id ? null : m.id)}
@@ -270,6 +271,7 @@ function ContinentalView() {
                     <CupMatchCard
                       key={m.id}
                       match={m as unknown as CupMatchRow}
+                      userClubId={data.clubId}
                       highlight={
                         m.home_club_id === data.clubId || m.away_club_id === data.clubId
                       }
@@ -358,6 +360,7 @@ function CupView() {
                   <CupMatchCard
                     key={m.id}
                     match={m}
+                    userClubId={data.clubId}
                     highlight={
                       m.home_club_id === data.clubId || m.away_club_id === data.clubId
                     }
@@ -387,11 +390,13 @@ function cupWinner(match: CupMatchRow): string | null {
 
 function CupMatchCard({
   match,
+  userClubId,
   highlight,
   open,
   onToggle,
 }: {
   match: CupMatchRow;
+  userClubId: string;
   highlight: boolean;
   open: boolean;
   onToggle: () => void;
@@ -416,7 +421,9 @@ function CupMatchCard({
       >
         <span
           className={`flex-1 truncate text-right ${
-            played && winner === match.home_club_id
+            match.home_club_id === userClubId
+              ? "font-bold text-foreground"
+              : played && winner === match.home_club_id
               ? "font-semibold text-foreground"
               : "font-medium text-muted-foreground"
           }`}
@@ -430,7 +437,9 @@ function CupMatchCard({
         </span>
         <span
           className={`flex-1 truncate ${
-            played && winner === match.away_club_id
+            match.away_club_id === userClubId
+              ? "font-bold text-foreground"
+              : played && winner === match.away_club_id
               ? "font-semibold text-foreground"
               : "font-medium text-muted-foreground"
           }`}
@@ -455,11 +464,13 @@ function CupMatchCard({
 
 function MatchCard({
   match,
+  userClubId,
   highlight,
   open,
   onToggle,
 }: {
   match: MatchRow;
+  userClubId: string;
   highlight: boolean;
   open: boolean;
   onToggle: () => void;
@@ -479,13 +490,23 @@ function MatchCard({
         onClick={onToggle}
         disabled={!played}
       >
-        <span className="flex-1 truncate text-right font-medium text-foreground">
+        <span
+          className={`flex-1 truncate text-right text-foreground ${
+            match.home_club_id === userClubId ? "font-bold" : "font-medium"
+          }`}
+        >
           {home?.name}
         </span>
         <span className="w-16 shrink-0 text-center font-display text-lg font-bold">
           {played ? `${match.home_score} - ${match.away_score}` : "—"}
         </span>
-        <span className="flex-1 truncate font-medium text-foreground">{away?.name}</span>
+        <span
+          className={`flex-1 truncate text-foreground ${
+            match.away_club_id === userClubId ? "font-bold" : "font-medium"
+          }`}
+        >
+          {away?.name}
+        </span>
         {played && (
           <ChevronDown
             className={`size-4 shrink-0 text-muted-foreground transition-transform ${open ? "rotate-180" : ""}`}

@@ -162,7 +162,18 @@ function addDays(isoDate: string, days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-const INJURY_TYPES = ["Élongation", "Entorse légère", "Contusion", "Contracture"];
+const INJURIES = [
+  { type: "Contusion", severity: "minor", minDays: 2, maxDays: 5 },
+  { type: "Contracture", severity: "minor", minDays: 5, maxDays: 10 },
+  { type: "Élongation", severity: "moderate", minDays: 12, maxDays: 21 },
+  { type: "Entorse", severity: "moderate", minDays: 21, maxDays: 42 },
+] as const;
+
+function drawInjury(rng: () => number) {
+  const injury = INJURIES[Math.floor(rng() * INJURIES.length)]!;
+  const days = injury.minDays + Math.floor(rng() * (injury.maxDays - injury.minDays + 1));
+  return { ...injury, days };
+}
 
 /** Données pré-chargées partagées par tous les matchs de la journée. */
 interface FixtureContext {
@@ -294,13 +305,20 @@ async function playFixture(
 
   for (const e of result.events) {
     if (e.type === "injury" && e.playerId) {
+      const injury = drawInjury(ctx.fitnessRng);
       await admin.from("player_injuries").insert({
         player_id: e.playerId,
-        type: INJURY_TYPES[Math.floor(ctx.fitnessRng() * INJURY_TYPES.length)]!,
-        severity: "minor",
+        type: injury.type,
+        severity: injury.severity,
         occurred_on: fixture.scheduled_date,
-        return_date: addDays(fixture.scheduled_date, 7),
+        return_date: addDays(fixture.scheduled_date, injury.days),
       });
+
+      // Il ne peut pas être réaligné dans une autre compétition le même jour.
+      for (const [clubId, squad] of ctx.squadByClub) {
+        const available = squad.filter((entry) => entry.row.id !== e.playerId);
+        if (available.length !== squad.length) ctx.squadByClub.set(clubId, available);
+      }
     }
   }
 
@@ -419,10 +437,15 @@ export async function simulateNextMatchday(
   ]);
 
   const playerIds = (players ?? []).map((p) => p.id);
-  const { data: attrRows } = await admin
-    .from("player_attributes")
-    .select("*")
-    .in("player_id", playerIds);
+  const [{ data: attrRows }, { data: activeInjuries }] = await Promise.all([
+    admin.from("player_attributes").select("*").in("player_id", playerIds),
+    admin
+      .from("player_injuries")
+      .select("player_id")
+      .in("player_id", playerIds)
+      .gte("return_date", world.game_date),
+  ]);
+  const injuredPlayerIds = new Set((activeInjuries ?? []).map((injury) => injury.player_id));
 
   const attrByPlayer = new Map(
     (attrRows ?? []).map((a) => {
@@ -433,6 +456,7 @@ export async function simulateNextMatchday(
 
   const squadByClub = new Map<string, SquadEntry[]>();
   for (const p of players ?? []) {
+    if (injuredPlayerIds.has(p.id)) continue;
     const attrsFor = attrByPlayer.get(p.id);
     if (!attrsFor || !p.club_id) continue;
     const list = squadByClub.get(p.club_id) ?? [];
