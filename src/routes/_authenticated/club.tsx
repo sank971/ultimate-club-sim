@@ -84,10 +84,23 @@ function ClubDashboard() {
       } else {
         toast.success(`Journée ${summary.matchday} simulée`);
       }
+      if (summary.userFinances) {
+        const f = summary.userFinances;
+        toast.info(
+          `Semaine : ${f.ticketing > 0 ? `+${formatMoney(f.ticketing)} billetterie · ` : ""}−${formatMoney(f.wages)} salaires`,
+        );
+      }
+      if (summary.incomingOffers > 0) {
+        toast.info(
+          `${summary.incomingOffers} offre(s) reçue(s) pour vos joueurs — onglet Transferts`,
+        );
+      }
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["season-overview"] }),
         queryClient.invalidateQueries({ queryKey: ["my-club"] }),
         queryClient.invalidateQueries({ queryKey: ["squad"] }),
+        queryClient.invalidateQueries({ queryKey: ["finances"] }),
+        queryClient.invalidateQueries({ queryKey: ["transfer-market"] }),
       ]);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Simulation impossible.");

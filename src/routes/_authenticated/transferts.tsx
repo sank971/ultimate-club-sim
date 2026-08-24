@@ -2,12 +2,13 @@ import { useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Search, Wallet, Send } from "lucide-react";
+import { Search, Wallet, Send, Inbox } from "lucide-react";
 import { toast } from "sonner";
 import {
   getTransferMarket,
   makeTransferOffer,
   answerCounterOffer,
+  answerIncomingOffer,
 } from "@/lib/transfers.functions";
 import { AppShell } from "@/components/AppShell";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -57,6 +58,7 @@ function TransfersPage() {
   const fetchMarket = useServerFn(getTransferMarket);
   const sendOffer = useServerFn(makeTransferOffer);
   const answerCounter = useServerFn(answerCounterOffer);
+  const answerIncomingFn = useServerFn(answerIncomingOffer);
   const queryClient = useQueryClient();
 
   const { data, isLoading } = useQuery({
@@ -104,6 +106,22 @@ function TransfersPage() {
       if (res.status === "accepted") toast.success(res.message);
       else toast(res.message);
       await invalidate();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Réponse impossible");
+    }
+  };
+
+  const respondIncoming = async (offerId: string, accept: boolean) => {
+    try {
+      const res = await answerIncomingFn({ data: { offerId, accept } });
+      if (res.status === "accepted") toast.success(res.message);
+      else toast(res.message);
+      await Promise.all([
+        invalidate(),
+        queryClient.invalidateQueries({ queryKey: ["squad"] }),
+        queryClient.invalidateQueries({ queryKey: ["finances"] }),
+        queryClient.invalidateQueries({ queryKey: ["my-club"] }),
+      ]);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Réponse impossible");
     }
@@ -170,6 +188,14 @@ function TransfersPage() {
             {data.offers.filter((o) => o.status === "countered").length > 0 && (
               <Badge variant="destructive" className="ml-2 text-[10px]">
                 {data.offers.filter((o) => o.status === "countered").length}
+              </Badge>
+            )}
+          </TabsTrigger>
+          <TabsTrigger value="incoming">
+            Offres reçues
+            {data.incoming.filter((o) => o.status === "pending").length > 0 && (
+              <Badge variant="destructive" className="ml-2 text-[10px]">
+                {data.incoming.filter((o) => o.status === "pending").length}
               </Badge>
             )}
           </TabsTrigger>
@@ -351,6 +377,76 @@ function TransfersPage() {
                                 ? "destructive"
                                 : "secondary"
                           }
+                        >
+                          {OFFER_STATUS_LABELS[o.status] ?? o.status}
+                        </Badge>
+                      )}
+                    </CardContent>
+                  </Card>
+                );
+              })}
+            </div>
+          )}
+        </TabsContent>
+
+        <TabsContent value="incoming" className="mt-4">
+          {data.incoming.length === 0 ? (
+            <Card className="border-border bg-card/70">
+              <CardContent className="flex flex-col items-center gap-2 py-8 text-center text-sm text-muted-foreground">
+                <Inbox className="size-5" />
+                Aucune offre reçue. Les clubs IA ciblent parfois vos joueurs après une
+                journée de championnat.
+              </CardContent>
+            </Card>
+          ) : (
+            <div className="space-y-2">
+              {data.incoming.map((o) => {
+                const player = o.player as {
+                  first_name: string;
+                  last_name: string;
+                  primary_position: string;
+                  overall: number;
+                } | null;
+                const fromClub = o.fromClub as { name: string; short_name: string } | null;
+                return (
+                  <Card key={o.id} className="border-border bg-card/70">
+                    <CardContent className="flex flex-wrap items-center gap-3 py-3">
+                      <span
+                        className={`flex size-8 items-center justify-center rounded-md border font-display text-sm font-bold ${overallTone(player?.overall ?? 0)}`}
+                      >
+                        {player?.overall ?? "?"}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className="font-medium text-foreground">
+                          {player ? `${player.first_name} ${player.last_name}` : "Joueur"}
+                          <span className="ml-2 text-xs text-muted-foreground">
+                            ← {fromClub?.name ?? "?"}
+                          </span>
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          Offre :{" "}
+                          <span className="font-mono text-accent">
+                            {formatMoney(o.amount)}
+                          </span>
+                          {" · "}70 % reversés au budget transferts en cas de vente
+                        </p>
+                      </div>
+                      {o.status === "pending" ? (
+                        <div className="flex gap-2">
+                          <Button size="sm" onClick={() => respondIncoming(o.id, true)}>
+                            Vendre {formatMoney(o.amount)}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => respondIncoming(o.id, false)}
+                          >
+                            Refuser
+                          </Button>
+                        </div>
+                      ) : (
+                        <Badge
+                          variant={o.status === "accepted" ? "default" : "destructive"}
                         >
                           {OFFER_STATUS_LABELS[o.status] ?? o.status}
                         </Badge>

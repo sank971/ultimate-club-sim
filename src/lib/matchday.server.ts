@@ -17,6 +17,8 @@ import {
 } from "@/engine/positions";
 import { buildAutoLineup, type LineupSlotAssignment } from "@/engine/lineup";
 import { clamp, mulberry32, hashSeed } from "@/engine/rng";
+import { processMatchdayFinances, type ClubFinanceDelta } from "./finances.server";
+import { generateIncomingOffers } from "./transfers.server";
 
 type Admin = typeof supabaseAdmin;
 type PlayerRow = Tables<"players">;
@@ -43,6 +45,8 @@ export interface MatchdaySummary {
   seasonComplete: boolean;
   results: MatchResultSummary[];
   userResult: MatchResultSummary | null;
+  userFinances: ClubFinanceDelta | null;
+  incomingOffers: number;
 }
 
 function toTacticSettings(row: TacticRow | null): TacticSettings {
@@ -352,6 +356,29 @@ export async function simulateNextMatchday(
   await admin.from("seasons").update({ current_matchday: matchday }).eq("id", season.id);
   await admin.from("game_worlds").update({ game_date: newDate }).eq("id", world.id);
 
+  // 6b. Finances hebdomadaires : salaires de tous les clubs + billetterie des
+  // clubs recevants cette journée.
+  const financeDeltas = await processMatchdayFinances(admin, {
+    seasonId: season.id,
+    clubIds,
+    homeMatches: fixtures.map((f) => ({
+      homeClubId: f.home_club_id,
+      opponentName: ((f.away as { name: string } | null)?.name) ?? "Adversaire",
+    })),
+    date: world.game_date,
+    rng: mulberry32(hashSeed(`${season.id}:${matchday}:finances`)),
+  });
+  const userFinances = financeDeltas.find((d) => d.clubId === userClub.id) ?? null;
+
+  // 6c. Les clubs IA peuvent cibler les joueurs du club géré.
+  const incomingOffers = await generateIncomingOffers(admin, {
+    userClubId: userClub.id,
+    worldId: world.id,
+    seasonId: season.id,
+    gameDate: newDate,
+    rng: mulberry32(hashSeed(`${season.id}:${matchday}:incoming`)),
+  });
+
   // 7. News + notification.
   const scoreLines = results.map((r) => `${r.homeShort} ${r.homeScore}-${r.awayScore} ${r.awayShort}`);
   await admin.from("news").insert({
@@ -394,6 +421,8 @@ export async function simulateNextMatchday(
     seasonComplete: (remaining ?? 0) === 0,
     results,
     userResult,
+    userFinances,
+    incomingOffers,
   };
 }
 

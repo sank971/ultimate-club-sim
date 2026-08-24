@@ -26,3 +26,10 @@ export const OFFER_STATUS_LABELS: Record<string, string> = {
   rejected: "Refusée",
   countered: "Contre-offre",
 };
+
+export const FINANCE_CATEGORY_LABELS: Record<string, string> = {
+  ticketing: "Billetterie",
+  wages: "Salaires",
+  transfer_in: "Vente de joueur",
+  transfer_out: "Achat de joueur",
+};
