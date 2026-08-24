@@ -261,7 +261,7 @@ export const getSquad = createServerFn({ method: "GET" })
       await Promise.all([
         context.supabase
           .from("players")
-          .select("*, attrs:player_attributes(*)")
+          .select("*, attrs:player_attributes(*), hidden:player_hidden_attributes(potential)")
           .eq("club_id", club.id)
           .order("overall", { ascending: false }),
         context.supabase

@@ -12,6 +12,7 @@ const NAV_ITEMS = [
   { to: "/effectif", label: "Effectif" },
   { to: "/tactique", label: "Tactique" },
   { to: "/entrainement", label: "Entraînement" },
+  { to: "/formation", label: "Formation" },
   { to: "/matchs", label: "Matchs" },
   { to: "/transferts", label: "Transferts" },
   { to: "/finances", label: "Finances" },
