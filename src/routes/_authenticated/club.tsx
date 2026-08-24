@@ -1,10 +1,14 @@
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { useQuery } from "@tanstack/react-query";
-import { useEffect } from "react";
-import { CalendarDays, Coins, Landmark, Trophy, Users } from "lucide-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { toast } from "sonner";
+import { CalendarDays, Coins, Landmark, Loader2, Play, Trophy, Users } from "lucide-react";
 import { getMyClub } from "@/lib/world.functions";
+import { getSeasonOverview, playMatchday } from "@/lib/matchday.functions";
+import { AppShell } from "@/components/AppShell";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
 
 export const Route = createFileRoute("/_authenticated/club")({
   head: () => ({
@@ -22,12 +26,30 @@ const OBJECTIVE_LABELS: Record<string, string> = {
   avoid_relegation: "Assurer le maintien",
 };
 
+const formatMoney = (v: number) =>
+  new Intl.NumberFormat("fr-FR", {
+    style: "currency",
+    currency: "EUR",
+    maximumFractionDigits: 0,
+    notation: "compact",
+  }).format(v);
+
 function ClubDashboard() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const fetchClub = useServerFn(getMyClub);
+  const fetchOverview = useServerFn(getSeasonOverview);
+  const playFn = useServerFn(playMatchday);
+  const [playing, setPlaying] = useState(false);
+
   const { data: club, isLoading } = useQuery({
     queryKey: ["my-club"],
     queryFn: () => fetchClub(),
+  });
+  const { data: overview } = useQuery({
+    queryKey: ["season-overview"],
+    queryFn: () => fetchOverview(),
+    enabled: !!club,
   });
 
   useEffect(() => {
@@ -45,94 +67,174 @@ function ClubDashboard() {
   const world = club.game_worlds as {
     name: string;
     game_date: string;
-    status: string;
     season_number: number;
   } | null;
 
-  const formatMoney = (v: number) =>
-    new Intl.NumberFormat("fr-FR", {
-      style: "currency",
-      currency: "EUR",
-      maximumFractionDigits: 0,
-      notation: v >= 1_000_000 ? "compact" : "standard",
-    }).format(v);
+  const handlePlay = async () => {
+    setPlaying(true);
+    try {
+      const summary = await playFn();
+      const r = summary.userResult;
+      if (r) {
+        const isHome = r.homeClubId === club.id;
+        const my = isHome ? r.homeScore : r.awayScore;
+        const opp = isHome ? r.awayScore : r.homeScore;
+        const opponent = isHome ? r.awayShort : r.homeShort;
+        toast.success(`Journée ${summary.matchday} : ${my}-${opp} contre ${opponent}`);
+      } else {
+        toast.success(`Journée ${summary.matchday} simulée`);
+      }
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["season-overview"] }),
+        queryClient.invalidateQueries({ queryKey: ["my-club"] }),
+        queryClient.invalidateQueries({ queryKey: ["squad"] }),
+      ]);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Simulation impossible.");
+    } finally {
+      setPlaying(false);
+    }
+  };
+
+  const nextMatch = overview?.matches.find(
+    (m) =>
+      m.status === "scheduled" &&
+      (m.home_club_id === club.id || m.away_club_id === club.id),
+  );
+  const myStanding = overview?.standings.find((s) => s.club_id === club.id);
+  const rank = overview?.standings.findIndex((s) => s.club_id === club.id);
 
   return (
-    <div className="min-h-screen bg-background">
-      <header className="border-b border-border bg-card/50">
-        <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-4">
-          <div className="flex items-center gap-3">
-            <div
-              className="flex size-10 items-center justify-center rounded-md font-display text-sm font-bold"
-              style={{ backgroundColor: club.primary_color, color: club.secondary_color }}
-            >
-              {club.short_name}
-            </div>
-            <div>
-              <h1 className="font-display text-lg font-semibold text-foreground">
-                {club.name}
-              </h1>
-              <p className="text-xs text-muted-foreground">
-                {world?.name} · Saison {world?.season_number}
-              </p>
-            </div>
+    <AppShell>
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-4 animate-in-up">
+        <div className="flex items-center gap-3">
+          <div
+            className="flex size-12 items-center justify-center rounded-md font-display text-base font-bold"
+            style={{ backgroundColor: club.primary_color, color: club.secondary_color }}
+          >
+            {club.short_name}
           </div>
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            <CalendarDays className="size-4" />
-            {world &&
-              new Date(`${world.game_date}T00:00:00Z`).toLocaleDateString("fr-FR", {
-                day: "numeric",
-                month: "long",
-                year: "numeric",
-                timeZone: "UTC",
-              })}
+          <div>
+            <h1 className="font-display text-xl font-semibold">{club.name}</h1>
+            <p className="flex items-center gap-2 text-xs text-muted-foreground">
+              <CalendarDays className="size-3" />
+              {world &&
+                new Date(`${world.game_date}T00:00:00Z`).toLocaleDateString("fr-FR", {
+                  day: "numeric",
+                  month: "long",
+                  year: "numeric",
+                  timeZone: "UTC",
+                })}
+              {" · "}Saison {world?.season_number}
+            </p>
           </div>
         </div>
-      </header>
+        <Button onClick={handlePlay} disabled={playing} className="glow-primary font-semibold">
+          {playing ? <Loader2 className="animate-spin" /> : <Play />}
+          {playing ? "Simulation…" : "Jouer la journée"}
+        </Button>
+      </div>
 
-      <main className="mx-auto max-w-5xl space-y-6 px-4 py-6">
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <StatCard
-            icon={<Trophy className="size-4 text-accent" />}
-            label="Objectif du conseil"
-            value={OBJECTIVE_LABELS[club.board_objective] ?? club.board_objective}
-          />
-          <StatCard
-            icon={<Coins className="size-4 text-warning" />}
-            label="Budget transferts"
-            value={formatMoney(club.transfer_budget)}
-          />
-          <StatCard
-            icon={<Landmark className="size-4 text-success" />}
-            label="Trésorerie"
-            value={formatMoney(club.balance)}
-          />
-          <StatCard
-            icon={<Users className="size-4 text-primary" />}
-            label="Supporters"
-            value={new Intl.NumberFormat("fr-FR").format(club.supporters)}
-          />
-        </div>
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <StatCard
+          icon={<Trophy className="size-4 text-accent" />}
+          label="Objectif du conseil"
+          value={OBJECTIVE_LABELS[club.board_objective] ?? club.board_objective}
+        />
+        <StatCard
+          icon={<Coins className="size-4 text-warning" />}
+          label="Budget transferts"
+          value={formatMoney(club.transfer_budget)}
+        />
+        <StatCard
+          icon={<Landmark className="size-4 text-success" />}
+          label="Trésorerie"
+          value={formatMoney(club.balance)}
+        />
+        <StatCard
+          icon={<Users className="size-4 text-primary" />}
+          label="Supporters"
+          value={new Intl.NumberFormat("fr-FR").format(club.supporters)}
+        />
+      </div>
 
-        <Card>
+      <div className="mt-6 grid gap-4 lg:grid-cols-2">
+        <Card className="animate-in-up">
           <CardHeader>
-            <CardTitle className="font-display">Prochaines étapes</CardTitle>
+            <CardTitle className="font-display text-base">Prochain match</CardTitle>
           </CardHeader>
-          <CardContent className="space-y-2 text-sm text-muted-foreground">
-            <p>
-              Votre club est prêt. Le championnat démarre — la simulation des journées,
-              l'effectif détaillé, la tactique et le mercato arrivent dans les prochaines
-              versions.
-            </p>
-            <p>
-              <Link to="/" className="text-accent underline-offset-4 hover:underline">
-                Retour à l'accueil
-              </Link>
-            </p>
+          <CardContent>
+            {nextMatch ? (
+              <div className="flex items-center justify-between">
+                <span className="font-medium">
+                  {(nextMatch.home as { name: string } | null)?.name}
+                </span>
+                <span className="font-mono text-xs text-muted-foreground">
+                  J{nextMatch.matchday} ·{" "}
+                  {new Date(`${nextMatch.scheduled_date}T00:00:00Z`).toLocaleDateString(
+                    "fr-FR",
+                    { day: "numeric", month: "short", timeZone: "UTC" },
+                  )}
+                </span>
+                <span className="font-medium">
+                  {(nextMatch.away as { name: string } | null)?.name}
+                </span>
+              </div>
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                Plus de match programmé cette saison.
+              </p>
+            )}
+            {myStanding && (
+              <p className="mt-4 border-t border-border pt-3 text-sm text-muted-foreground">
+                Vous êtes{" "}
+                <span className="font-semibold text-accent">
+                  {typeof rank === "number" && rank >= 0 ? `${rank + 1}e` : "—"}
+                </span>{" "}
+                avec {myStanding.points} points ({myStanding.won}V {myStanding.drawn}N{" "}
+                {myStanding.lost}D)
+              </p>
+            )}
           </CardContent>
         </Card>
-      </main>
-    </div>
+
+        <Card className="animate-in-up">
+          <CardHeader>
+            <CardTitle className="font-display text-base">Classement</CardTitle>
+          </CardHeader>
+          <CardContent className="p-0 pb-2">
+            <table className="w-full text-sm">
+              <tbody>
+                {(overview?.standings ?? []).slice(0, 8).map((s, i) => {
+                  const c = s.club as {
+                    name: string;
+                    short_name: string;
+                  } | null;
+                  const isMe = s.club_id === club.id;
+                  return (
+                    <tr
+                      key={s.id}
+                      className={isMe ? "bg-primary/10 font-semibold" : undefined}
+                    >
+                      <td className="py-1.5 pl-4 font-mono text-xs text-muted-foreground">
+                        {i + 1}
+                      </td>
+                      <td className="py-1.5">{c?.short_name}</td>
+                      <td className="py-1.5 text-center font-mono text-xs text-muted-foreground">
+                        {s.played}
+                      </td>
+                      <td className="py-1.5 pr-4 text-right font-mono font-semibold">
+                        {s.points}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </CardContent>
+        </Card>
+      </div>
+    </AppShell>
   );
 }
 
