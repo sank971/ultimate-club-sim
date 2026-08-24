@@ -2,7 +2,12 @@
 
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { computeAskingPrice, submitOffer, answerCounter } from "./transfers.server";
+import {
+  computeAskingPrice,
+  submitOffer,
+  answerCounter,
+  answerIncoming,
+} from "./transfers.server";
 
 export const getTransferMarket = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
@@ -14,7 +19,7 @@ export const getTransferMarket = createServerFn({ method: "GET" })
       .maybeSingle();
     if (!club) return null;
 
-    const [{ data: players }, { data: offers }] = await Promise.all([
+    const [{ data: players }, { data: offers }, { data: incoming }] = await Promise.all([
       context.supabase
         .from("players")
         .select(
@@ -30,6 +35,13 @@ export const getTransferMarket = createServerFn({ method: "GET" })
           "*, player:players!transfer_offers_player_id_fkey(first_name, last_name, primary_position, overall), toClub:clubs!transfer_offers_to_club_id_fkey(name, short_name)",
         )
         .eq("from_club_id", club.id)
+        .order("created_at", { ascending: false }),
+      context.supabase
+        .from("transfer_offers")
+        .select(
+          "*, player:players!transfer_offers_player_id_fkey(first_name, last_name, primary_position, overall), fromClub:clubs!transfer_offers_from_club_id_fkey(name, short_name)",
+        )
+        .eq("to_club_id", club.id)
         .order("created_at", { ascending: false }),
     ]);
 
@@ -59,6 +71,7 @@ export const getTransferMarket = createServerFn({ method: "GET" })
         (club.game_worlds as { game_date: string } | null)?.game_date ?? "2026-08-01",
       players: market,
       offers: offers ?? [],
+      incoming: incoming ?? [],
     };
   });
 
@@ -88,4 +101,18 @@ export const answerCounterOffer = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     return answerCounter(supabaseAdmin, context.userId, data.offerId, data.accept);
+  });
+
+export const answerIncomingOffer = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input) => {
+    const v = input as { offerId?: string; accept?: boolean };
+    if (!v.offerId || typeof v.accept !== "boolean") {
+      throw new Error("offerId et accept requis");
+    }
+    return { offerId: v.offerId, accept: v.accept };
+  })
+  .handler(async ({ data, context }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    return answerIncoming(supabaseAdmin, context.userId, data.offerId, data.accept);
   });
