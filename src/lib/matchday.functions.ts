@@ -11,22 +11,6 @@ export const playMatchday = createServerFn({ method: "POST" })
     return simulateNextMatchday(supabaseAdmin, context.userId);
   });
 
-async function getUserContext(supabase: unknown, userId: string) {
-  const { data: club } = await (
-    supabase as ReturnType<
-      typeof import("@/integrations/supabase/client.server").supabaseAdmin.from
-    > extends never
-      ? never
-      : {
-          from: (t: string) => unknown;
-        }
-  )
-    // Placeholder — remplacé ci-dessous.
-    ;
-  return club;
-}
-void getUserContext;
-
 export const getSeasonOverview = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
