@@ -74,36 +74,59 @@ function ClubDashboard() {
     setPlaying(true);
     try {
       const summary = await playFn();
-      const r = summary.userResult;
-      if (r) {
-        const isHome = r.homeClubId === club.id;
-        const my = isHome ? r.homeScore : r.awayScore;
-        const opp = isHome ? r.awayScore : r.homeScore;
-        const opponent = isHome ? r.awayShort : r.homeShort;
-        toast.success(`Journée ${summary.matchday} : ${my}-${opp} contre ${opponent}`);
+      if (summary.kind === "rollover") {
+        toast.success(
+          `Saison ${summary.previousLabel} terminée : ${summary.championName} champion ! Vous finissez ${summary.userRank}e (objectif ${summary.objectiveMet ? "atteint" : "manqué"}, prime ${formatMoney(summary.userPrize)}).`,
+          { duration: 8000 },
+        );
+        toast.info(`La saison ${summary.newLabel} démarre. Bonne chance !`);
       } else {
-        toast.success(`Journée ${summary.matchday} simulée`);
-      }
-      if (summary.userFinances) {
-        const f = summary.userFinances;
-        toast.info(
-          `Semaine : ${f.ticketing > 0 ? `+${formatMoney(f.ticketing)} billetterie · ` : ""}−${formatMoney(f.wages)} salaires`,
-        );
-      }
-      if (summary.incomingOffers > 0) {
-        toast.info(
-          `${summary.incomingOffers} offre(s) reçue(s) pour vos joueurs — onglet Transferts`,
-        );
-      }
-      if (summary.training.improved.length > 0 || summary.training.injuries.length > 0) {
-        const parts: string[] = [];
-        if (summary.training.improved.length > 0) {
-          parts.push(`${summary.training.improved.length} joueur(s) progressent à l'entraînement`);
+        const r = summary.userResult;
+        if (r) {
+          const isHome = r.homeClubId === club.id;
+          const my = isHome ? r.homeScore : r.awayScore;
+          const opp = isHome ? r.awayScore : r.homeScore;
+          const opponent = isHome ? r.awayShort : r.homeShort;
+          toast.success(`Journée ${summary.matchday} : ${my}-${opp} contre ${opponent}`);
+        } else {
+          toast.success(`Journée ${summary.matchday} simulée`);
         }
-        if (summary.training.injuries.length > 0) {
-          parts.push(`blessure à l'entraînement : ${summary.training.injuries.join(", ")}`);
+        if (summary.userCupResult) {
+          const c = summary.userCupResult.summary;
+          const isHome = c.homeClubId === club.id;
+          const my = isHome ? c.homeScore : c.awayScore;
+          const opp = isHome ? c.awayScore : c.homeScore;
+          const opponent = isHome ? c.awayShort : c.homeShort;
+          const pens = c.penalties
+            ? ` (${isHome ? c.penalties.home : c.penalties.away}-${isHome ? c.penalties.away : c.penalties.home} tab)`
+            : "";
+          if (summary.userCupResult.qualified) {
+            toast.success(`Coupe (${summary.cupRoundLabel}) : qualification ${my}-${opp}${pens} contre ${opponent} !`);
+          } else {
+            toast.error(`Coupe (${summary.cupRoundLabel}) : élimination ${my}-${opp}${pens} contre ${opponent}.`);
+          }
         }
-        toast.info(`Entraînement : ${parts.join(" · ")}`);
+        if (summary.userFinances) {
+          const f = summary.userFinances;
+          toast.info(
+            `Semaine : ${f.ticketing > 0 ? `+${formatMoney(f.ticketing)} billetterie · ` : ""}−${formatMoney(f.wages)} salaires`,
+          );
+        }
+        if (summary.incomingOffers > 0) {
+          toast.info(
+            `${summary.incomingOffers} offre(s) reçue(s) pour vos joueurs — onglet Transferts`,
+          );
+        }
+        if (summary.training.improved.length > 0 || summary.training.injuries.length > 0) {
+          const parts: string[] = [];
+          if (summary.training.improved.length > 0) {
+            parts.push(`${summary.training.improved.length} joueur(s) progressent à l'entraînement`);
+          }
+          if (summary.training.injuries.length > 0) {
+            parts.push(`blessure à l'entraînement : ${summary.training.injuries.join(", ")}`);
+          }
+          toast.info(`Entraînement : ${parts.join(" · ")}`);
+        }
       }
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["season-overview"] }),

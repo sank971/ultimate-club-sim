@@ -2,8 +2,8 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
-import { getSeasonOverview, getMatchDetail } from "@/lib/matchday.functions";
+import { ChevronDown, ChevronLeft, ChevronRight, Trophy } from "lucide-react";
+import { getSeasonOverview, getCupOverview, getMatchDetail } from "@/lib/matchday.functions";
 import { AppShell } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
 
@@ -19,6 +19,8 @@ export const Route = createFileRoute("/_authenticated/matchs")({
 
 type Overview = NonNullable<Awaited<ReturnType<typeof getSeasonOverview>>>;
 type MatchRow = Overview["matches"][number];
+type CupOverview = NonNullable<Awaited<ReturnType<typeof getCupOverview>>>;
+type CupMatchRow = CupOverview["matches"][number];
 
 const EVENT_ICONS: Record<string, string> = {
   goal: "⚽",
@@ -33,6 +35,33 @@ const EVENT_ICONS: Record<string, string> = {
 };
 
 function MatchesPage() {
+  const [tab, setTab] = useState<"league" | "cup">("league");
+
+  return (
+    <AppShell>
+      <div className="mb-6 flex items-center gap-2 animate-in-up">
+        <Button
+          variant={tab === "league" ? "default" : "outline"}
+          size="sm"
+          onClick={() => setTab("league")}
+        >
+          Championnat
+        </Button>
+        <Button
+          variant={tab === "cup" ? "default" : "outline"}
+          size="sm"
+          onClick={() => setTab("cup")}
+        >
+          <Trophy className="size-4" />
+          Coupe de Francie
+        </Button>
+      </div>
+      {tab === "league" ? <LeagueView /> : <CupView />}
+    </AppShell>
+  );
+}
+
+function LeagueView() {
   const fetchOverview = useServerFn(getSeasonOverview);
   const { data, isLoading } = useQuery({
     queryKey: ["season-overview"],
@@ -42,11 +71,7 @@ function MatchesPage() {
   const [openMatchId, setOpenMatchId] = useState<string | null>(null);
 
   if (isLoading || !data) {
-    return (
-      <AppShell>
-        <p className="animate-pulse text-muted-foreground">Chargement des matchs…</p>
-      </AppShell>
-    );
+    return <p className="animate-pulse text-muted-foreground">Chargement des matchs…</p>;
   }
 
   const maxMatchday = Math.max(...data.matches.map((m) => m.matchday), 1);
@@ -54,10 +79,10 @@ function MatchesPage() {
   const dayMatches = data.matches.filter((m) => m.matchday === matchday);
 
   return (
-    <AppShell>
+    <>
       <div className="mb-6 flex items-center justify-between animate-in-up">
         <div>
-          <h1 className="font-display text-2xl font-semibold">Matchs</h1>
+          <h1 className="font-display text-2xl font-semibold">Championnat</h1>
           <p className="text-sm text-muted-foreground">
             {data.season.label} · Journée {data.season.current_matchday} jouée
           </p>
@@ -94,7 +119,172 @@ function MatchesPage() {
           />
         ))}
       </div>
-    </AppShell>
+    </>
+  );
+}
+
+function CupView() {
+  const fetchCup = useServerFn(getCupOverview);
+  const { data, isLoading } = useQuery({
+    queryKey: ["cup-overview"],
+    queryFn: () => fetchCup(),
+  });
+  const [openMatchId, setOpenMatchId] = useState<string | null>(null);
+
+  if (isLoading) {
+    return <p className="animate-pulse text-muted-foreground">Chargement de la coupe…</p>;
+  }
+  if (!data) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        La Coupe de Francie démarre à la journée 5 du championnat.
+      </p>
+    );
+  }
+
+  const rounds = [...new Set(data.matches.map((m) => m.matchday))].sort((a, b) => b - a);
+  const winnerClub = data.winnerId
+    ? (() => {
+        const final = data.matches.find(
+          (m) => m.matchday === 4 && m.status === "played",
+        );
+        const side = final
+          ? final.home_club_id === data.winnerId
+            ? final.home
+            : final.away
+          : null;
+        return (side as { name: string } | null)?.name ?? null;
+      })()
+    : null;
+
+  return (
+    <>
+      <div className="mb-6 animate-in-up">
+        <h1 className="font-display text-2xl font-semibold">Coupe de Francie</h1>
+        <p className="text-sm text-muted-foreground">
+          {data.season.label}
+          {data.userEliminated && !winnerClub && " · Votre club est éliminé"}
+        </p>
+      </div>
+
+      {winnerClub && (
+        <div className="mb-6 rounded-lg border border-warning/50 bg-warning/10 px-4 py-3 animate-in-up">
+          <p className="flex items-center gap-2 font-display font-semibold text-warning">
+            <Trophy className="size-4" />
+            {winnerClub} remporte la Coupe de Francie !
+          </p>
+        </div>
+      )}
+
+      {rounds.length === 0 ? (
+        <p className="text-sm text-muted-foreground">
+          Le tirage du premier tour aura lieu à la journée 5 du championnat.
+        </p>
+      ) : (
+        rounds.map((round) => {
+          const roundMatches = data.matches.filter((m) => m.matchday === round);
+          return (
+            <div key={round} className="mb-6">
+              <h2 className="mb-2 font-display text-sm font-semibold uppercase tracking-wider text-accent">
+                {data.roundLabels[round] ?? `Tour ${round}`}
+              </h2>
+              <div className="space-y-2">
+                {roundMatches.map((m) => (
+                  <CupMatchCard
+                    key={m.id}
+                    match={m}
+                    highlight={
+                      m.home_club_id === data.clubId || m.away_club_id === data.clubId
+                    }
+                    open={openMatchId === m.id}
+                    onToggle={() => setOpenMatchId(openMatchId === m.id ? null : m.id)}
+                  />
+                ))}
+              </div>
+            </div>
+          );
+        })
+      )}
+    </>
+  );
+}
+
+function cupWinner(match: CupMatchRow): string | null {
+  if (match.status !== "played" || match.home_score == null || match.away_score == null)
+    return null;
+  if (match.home_score > match.away_score) return match.home_club_id;
+  if (match.away_score > match.home_score) return match.away_club_id;
+  const pens = (match.stats as { _penalties?: { home: number; away: number } } | null)
+    ?._penalties;
+  if (!pens) return null;
+  return pens.home > pens.away ? match.home_club_id : match.away_club_id;
+}
+
+function CupMatchCard({
+  match,
+  highlight,
+  open,
+  onToggle,
+}: {
+  match: CupMatchRow;
+  highlight: boolean;
+  open: boolean;
+  onToggle: () => void;
+}) {
+  const home = match.home as { name: string; short_name: string } | null;
+  const away = match.away as { name: string; short_name: string } | null;
+  const played = match.status === "played";
+  const winner = cupWinner(match);
+  const pens = (match.stats as { _penalties?: { home: number; away: number } } | null)
+    ?._penalties;
+
+  return (
+    <div
+      className={`overflow-hidden rounded-lg border animate-in-up ${
+        highlight ? "border-primary/50 glow-primary" : "border-border"
+      } bg-card/70`}
+    >
+      <button
+        className="flex w-full items-center gap-3 px-4 py-3 text-left"
+        onClick={onToggle}
+        disabled={!played}
+      >
+        <span
+          className={`flex-1 truncate text-right ${
+            played && winner === match.home_club_id
+              ? "font-semibold text-foreground"
+              : "font-medium text-muted-foreground"
+          }`}
+        >
+          {home?.name}
+        </span>
+        <span className="w-20 shrink-0 text-center font-display text-lg font-bold">
+          {played
+            ? `${match.home_score} - ${match.away_score}`
+            : "—"}
+        </span>
+        <span
+          className={`flex-1 truncate ${
+            played && winner === match.away_club_id
+              ? "font-semibold text-foreground"
+              : "font-medium text-muted-foreground"
+          }`}
+        >
+          {away?.name}
+        </span>
+        {played && pens && (
+          <span className="shrink-0 font-mono text-xs text-accent">
+            {pens.home}-{pens.away} tab
+          </span>
+        )}
+        {played && (
+          <ChevronDown
+            className={`size-4 shrink-0 text-muted-foreground transition-transform ${open ? "rotate-180" : ""}`}
+          />
+        )}
+      </button>
+      {open && played && <MatchDetail matchId={match.id} />}
+    </div>
   );
 }
 

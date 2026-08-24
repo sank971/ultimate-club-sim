@@ -1,6 +1,7 @@
-// Simulation d'une journée de championnat : construit les équipes à partir
-// des compositions et tactiques stockées, lance le moteur déterministe et
-// persiste résultats, événements, statistiques et classement.
+// Simulation d'une journée : championnat + tour de coupe éventuel. Construit
+// les équipes à partir des compositions et tactiques stockées, lance le moteur
+// déterministe et persiste résultats, événements, statistiques et classement.
+// Quand le championnat est terminé, déclenche le passage à la saison suivante.
 
 import type { supabaseAdmin } from "@/integrations/supabase/client.server";
 import type { Json, Tables } from "@/integrations/supabase/types";
@@ -20,6 +21,14 @@ import { clamp, mulberry32, hashSeed } from "@/engine/rng";
 import { processMatchdayFinances, type ClubFinanceDelta } from "./finances.server";
 import { generateIncomingOffers } from "./transfers.server";
 import { applyWeeklyTraining, type TrainingEffectsSummary } from "./training.server";
+import {
+  findDueCupRound,
+  prepareCupRound,
+  simulatePenaltyShootout,
+  cupWinnerId,
+  type CupFixtureRow,
+} from "./cup.server";
+import { rolloverSeason, type RolloverSummary } from "./season.server";
 
 type Admin = typeof supabaseAdmin;
 type PlayerRow = Tables<"players">;
@@ -38,18 +47,26 @@ export interface MatchResultSummary {
   awayScore: number;
   homeXg: number;
   awayXg: number;
+  penalties?: { home: number; away: number } | undefined;
+  winnerClubId?: string | undefined;
 }
 
 export interface MatchdaySummary {
+  kind: "matchday";
   matchday: number;
   worldDate: string;
   seasonComplete: boolean;
   results: MatchResultSummary[];
   userResult: MatchResultSummary | null;
+  cupRoundLabel: string | null;
+  cupResults: MatchResultSummary[];
+  userCupResult: { summary: MatchResultSummary; qualified: boolean } | null;
   userFinances: ClubFinanceDelta | null;
   incomingOffers: number;
   training: TrainingEffectsSummary;
 }
+
+export type PlayMatchdayResult = MatchdaySummary | RolloverSummary;
 
 function toTacticSettings(row: TacticRow | null): TacticSettings {
   if (!row) return DEFAULT_TACTIC;
@@ -134,11 +151,211 @@ function addDays(isoDate: string, days: number): string {
 
 const INJURY_TYPES = ["Élongation", "Entorse légère", "Contusion", "Contracture"];
 
+/** Données pré-chargées partagées par tous les matchs de la journée. */
+interface FixtureContext {
+  squadByClub: Map<string, SquadEntry[]>;
+  tacticByClub: Map<string, TacticRow>;
+  lineupByClub: Map<string, Tables<"lineups">>;
+  fitnessRng: () => number;
+}
+
+interface FixtureLike {
+  id: string;
+  matchday: number;
+  scheduled_date: string;
+  home_club_id: string;
+  away_club_id: string;
+  home: { name: string; short_name: string } | null;
+  away: { name: string; short_name: string } | null;
+}
+
+/**
+ * Simule et persiste un match (championnat ou coupe). Pour la coupe
+ * (`knockout`), une égalité est départagée aux tirs au but et le classement
+ * n'est pas touché.
+ */
+async function playFixture(
+  admin: Admin,
+  fixture: FixtureLike,
+  ctx: FixtureContext,
+  opts: { knockout: boolean; leagueSeasonId: string | null },
+): Promise<MatchResultSummary> {
+  const homeName = fixture.home ?? { name: "?", short_name: "?" };
+  const awayName = fixture.away ?? { name: "?", short_name: "?" };
+
+  const homeTeam = buildEngineTeam(
+    fixture.home_club_id,
+    true,
+    toTacticSettings(ctx.tacticByClub.get(fixture.home_club_id) ?? null),
+    ctx.lineupByClub.get(fixture.home_club_id)?.slots ?? null,
+    ctx.squadByClub.get(fixture.home_club_id) ?? [],
+  );
+  const awayTeam = buildEngineTeam(
+    fixture.away_club_id,
+    false,
+    toTacticSettings(ctx.tacticByClub.get(fixture.away_club_id) ?? null),
+    ctx.lineupByClub.get(fixture.away_club_id)?.slots ?? null,
+    ctx.squadByClub.get(fixture.away_club_id) ?? [],
+  );
+  if (homeTeam.players.length < 11 || awayTeam.players.length < 11) {
+    throw new Error("Composition incomplète pour un club de la journée.");
+  }
+
+  const result = simulateMatch(homeTeam, awayTeam, `${fixture.id}`);
+
+  // Tirs au but en cas d'égalité en coupe.
+  let penalties: { home: number; away: number } | undefined;
+  let statsPayload: Record<string, unknown> = { ...result.stats };
+  if (opts.knockout && result.homeScore === result.awayScore) {
+    penalties = simulatePenaltyShootout(
+      mulberry32(hashSeed(`${fixture.id}:penalties`)),
+    );
+    statsPayload = { ...statsPayload, _penalties: penalties };
+    result.events.push({
+      minute: 120,
+      type: "goal",
+      clubId:
+        penalties.home > penalties.away ? fixture.home_club_id : fixture.away_club_id,
+      playerId: null,
+      secondaryPlayerId: null,
+      detail: `Tirs au but : ${penalties.home} - ${penalties.away}`,
+    });
+  }
+
+  const { error: matchErr } = await admin
+    .from("matches")
+    .update({
+      status: "played",
+      home_score: result.homeScore,
+      away_score: result.awayScore,
+      home_xg: result.homeXg,
+      away_xg: result.awayXg,
+      possession_home: result.possessionHome,
+      stats: statsPayload as unknown as Json,
+      played_at: fixture.scheduled_date,
+    })
+    .eq("id", fixture.id);
+  if (matchErr) throw new Error(`Match: ${matchErr.message}`);
+
+  if (result.events.length > 0) {
+    const { error: evErr } = await admin.from("match_events").insert(
+      result.events.map((e) => ({
+        match_id: fixture.id,
+        minute: e.minute,
+        type: e.type,
+        club_id: e.clubId,
+        player_id: e.playerId,
+        secondary_player_id: e.secondaryPlayerId,
+        detail: e.detail,
+      })),
+    );
+    if (evErr) throw new Error(`Événements: ${evErr.message}`);
+  }
+
+  // Statistiques joueurs + blessures + forme/condition.
+  const clubOf = new Map<string, { clubId: string; slot: string }>();
+  for (const p of homeTeam.players)
+    clubOf.set(p.playerId, { clubId: fixture.home_club_id, slot: p.slot });
+  for (const p of awayTeam.players)
+    clubOf.set(p.playerId, { clubId: fixture.away_club_id, slot: p.slot });
+
+  const { error: mpErr } = await admin.from("match_players").insert(
+    Object.entries(result.stats).map(([playerId, s]) => ({
+      match_id: fixture.id,
+      player_id: playerId,
+      club_id: clubOf.get(playerId)?.clubId ?? fixture.home_club_id,
+      is_starter: true,
+      position: clubOf.get(playerId)?.slot ?? "SUB",
+      minutes: 90,
+      goals: s.goals,
+      assists: s.assists,
+      shots: s.shots,
+      shots_on_target: s.shotsOnTarget,
+      key_passes: s.keyPasses,
+      tackles: s.tackles,
+      saves: s.saves,
+      rating: s.rating,
+    })),
+  );
+  if (mpErr) throw new Error(`Stats joueurs: ${mpErr.message}`);
+
+  for (const e of result.events) {
+    if (e.type === "injury" && e.playerId) {
+      await admin.from("player_injuries").insert({
+        player_id: e.playerId,
+        type: INJURY_TYPES[Math.floor(ctx.fitnessRng() * INJURY_TYPES.length)]!,
+        severity: "minor",
+        occurred_on: fixture.scheduled_date,
+        return_date: addDays(fixture.scheduled_date, 7),
+      });
+    }
+  }
+
+  for (const [playerId, s] of Object.entries(result.stats)) {
+    const entry = ctx.squadByClub
+      .get(clubOf.get(playerId)?.clubId ?? "")
+      ?.find((x) => x.row.id === playerId);
+    if (!entry) continue;
+    const newCondition = clamp(
+      entry.row.condition - 6 - Math.round(ctx.fitnessRng() * 8),
+      30,
+      100,
+    );
+    const newForm = clamp(
+      Math.round(entry.row.form * 0.6 + s.rating * 10 * 0.4),
+      1,
+      99,
+    );
+    await admin
+      .from("players")
+      .update({ condition: newCondition, form: newForm })
+      .eq("id", playerId);
+  }
+
+  if (!opts.knockout && opts.leagueSeasonId) {
+    await applyResultToStandings(
+      admin,
+      opts.leagueSeasonId,
+      fixture.home_club_id,
+      fixture.away_club_id,
+      result.homeScore,
+      result.awayScore,
+    );
+  }
+
+  const summary: MatchResultSummary = {
+    matchId: fixture.id,
+    matchday: fixture.matchday,
+    homeClubId: fixture.home_club_id,
+    awayClubId: fixture.away_club_id,
+    homeName: homeName.name,
+    awayName: awayName.name,
+    homeShort: homeName.short_name,
+    awayShort: awayName.short_name,
+    homeScore: result.homeScore,
+    awayScore: result.awayScore,
+    homeXg: result.homeXg,
+    awayXg: result.awayXg,
+    penalties,
+  };
+  if (opts.knockout) {
+    summary.winnerClubId =
+      cupWinnerId({
+        home_club_id: fixture.home_club_id,
+        away_club_id: fixture.away_club_id,
+        home_score: result.homeScore,
+        away_score: result.awayScore,
+        stats: statsPayload,
+      }) ?? undefined;
+  }
+  return summary;
+}
+
 export async function simulateNextMatchday(
   admin: Admin,
   userId: string,
-): Promise<MatchdaySummary> {
-  // 1. Club de l'utilisateur + monde + saison.
+): Promise<PlayMatchdayResult> {
+  // 1. Club de l'utilisateur + monde + saison de championnat.
   const { data: userClub } = await admin
     .from("clubs")
     .select("id, name, short_name, world_id")
@@ -154,17 +371,18 @@ export async function simulateNextMatchday(
   if (!world) throw new Error("Monde introuvable.");
   if (world.status !== "active") throw new Error("Ce monde est en pause ou terminé.");
 
-  const { data: season } = await admin
+  const { data: seasonRows } = await admin
     .from("seasons")
-    .select("id, current_matchday, status")
+    .select("id, label, started_on, current_matchday, status, competition:competitions!inner(type)")
     .eq("world_id", world.id)
     .eq("status", "in_progress")
-    .single();
+    .eq("competition.type", "league");
+  const season = seasonRows?.[0];
   if (!season) throw new Error("Aucune saison en cours.");
 
   const matchday = season.current_matchday + 1;
 
-  // 2. Matchs de la journée.
+  // 2. Matchs de championnat de la journée.
   const { data: fixtures } = await admin
     .from("matches")
     .select(
@@ -174,10 +392,11 @@ export async function simulateNextMatchday(
     .eq("matchday", matchday)
     .eq("status", "scheduled");
   if (!fixtures || fixtures.length === 0) {
-    throw new Error("La saison est terminée. La suite arrive bientôt !");
+    // Championnat terminé : on passe à la saison suivante.
+    return rolloverSeason(admin, userId);
   }
 
-  // 3. Données des clubs concernés.
+  // 3. Données des clubs (les 16 jouent chaque journée de championnat).
   const clubIds = [...new Set(fixtures.flatMap((f) => [f.home_club_id, f.away_club_id]))];
 
   const [{ data: tactics }, { data: lineups }, { data: players }] = await Promise.all([
@@ -208,159 +427,52 @@ export async function simulateNextMatchday(
     squadByClub.set(p.club_id, list);
   }
 
-  const tacticByClub = new Map((tactics ?? []).map((t) => [t.club_id, t]));
-  const lineupByClub = new Map((lineups ?? []).map((l) => [l.club_id, l]));
+  const ctx: FixtureContext = {
+    squadByClub,
+    tacticByClub: new Map((tactics ?? []).map((t) => [t.club_id, t])),
+    lineupByClub: new Map((lineups ?? []).map((l) => [l.club_id, l])),
+    fitnessRng: mulberry32(hashSeed(`${season.id}:${matchday}:fitness`)),
+  };
 
-  // 4. Simulation des matchs.
+  // 4. Journée de championnat.
   const results: MatchResultSummary[] = [];
-  const fitnessRng = mulberry32(hashSeed(`${season.id}:${matchday}:fitness`));
-
   for (const fixture of fixtures) {
-    const homeName = (fixture.home as { name: string; short_name: string } | null) ?? {
-      name: "?",
-      short_name: "?",
-    };
-    const awayName = (fixture.away as { name: string; short_name: string } | null) ?? {
-      name: "?",
-      short_name: "?",
-    };
-
-    const homeTeam = buildEngineTeam(
-      fixture.home_club_id,
-      true,
-      toTacticSettings(tacticByClub.get(fixture.home_club_id) ?? null),
-      lineupByClub.get(fixture.home_club_id)?.slots ?? null,
-      squadByClub.get(fixture.home_club_id) ?? [],
+    results.push(
+      await playFixture(admin, fixture as FixtureLike, ctx, {
+        knockout: false,
+        leagueSeasonId: season.id,
+      }),
     );
-    const awayTeam = buildEngineTeam(
-      fixture.away_club_id,
-      false,
-      toTacticSettings(tacticByClub.get(fixture.away_club_id) ?? null),
-      lineupByClub.get(fixture.away_club_id)?.slots ?? null,
-      squadByClub.get(fixture.away_club_id) ?? [],
-    );
-    if (homeTeam.players.length < 11 || awayTeam.players.length < 11) {
-      throw new Error("Composition incomplète pour un club de la journée.");
-    }
+  }
 
-    const result = simulateMatch(homeTeam, awayTeam, `${fixture.id}`);
-
-    // 5a. Match.
-    const { error: matchErr } = await admin
-      .from("matches")
-      .update({
-        status: "played",
-        home_score: result.homeScore,
-        away_score: result.awayScore,
-        home_xg: result.homeXg,
-        away_xg: result.awayXg,
-        possession_home: result.possessionHome,
-        stats: result.stats as unknown as Json,
-        played_at: fixture.scheduled_date,
-      })
-      .eq("id", fixture.id);
-    if (matchErr) throw new Error(`Match: ${matchErr.message}`);
-
-    // 5b. Événements.
-    if (result.events.length > 0) {
-      const { error: evErr } = await admin.from("match_events").insert(
-        result.events.map((e) => ({
-          match_id: fixture.id,
-          minute: e.minute,
-          type: e.type,
-          club_id: e.clubId,
-          player_id: e.playerId,
-          secondary_player_id: e.secondaryPlayerId,
-          detail: e.detail,
-        })),
-      );
-      if (evErr) throw new Error(`Événements: ${evErr.message}`);
-    }
-
-    // 5c. Statistiques joueurs + blessures + forme/condition.
-    const clubOf = new Map<string, { clubId: string; slot: string }>();
-    for (const p of homeTeam.players)
-      clubOf.set(p.playerId, { clubId: fixture.home_club_id, slot: p.slot });
-    for (const p of awayTeam.players)
-      clubOf.set(p.playerId, { clubId: fixture.away_club_id, slot: p.slot });
-
-    const { error: mpErr } = await admin.from("match_players").insert(
-      Object.entries(result.stats).map(([playerId, s]) => ({
-        match_id: fixture.id,
-        player_id: playerId,
-        club_id: clubOf.get(playerId)?.clubId ?? fixture.home_club_id,
-        is_starter: true,
-        position: clubOf.get(playerId)?.slot ?? "SUB",
-        minutes: 90,
-        goals: s.goals,
-        assists: s.assists,
-        shots: s.shots,
-        shots_on_target: s.shotsOnTarget,
-        key_passes: s.keyPasses,
-        tackles: s.tackles,
-        saves: s.saves,
-        rating: s.rating,
-      })),
-    );
-    if (mpErr) throw new Error(`Stats joueurs: ${mpErr.message}`);
-
-    for (const e of result.events) {
-      if (e.type === "injury" && e.playerId) {
-        await admin.from("player_injuries").insert({
-          player_id: e.playerId,
-          type: INJURY_TYPES[Math.floor(fitnessRng() * INJURY_TYPES.length)]!,
-          severity: "minor",
-          occurred_on: fixture.scheduled_date,
-          return_date: addDays(fixture.scheduled_date, 7),
-        });
-      }
-    }
-
-    for (const [playerId, s] of Object.entries(result.stats)) {
-      const entry = squadByClub
-        .get(clubOf.get(playerId)?.clubId ?? "")
-        ?.find((x) => x.row.id === playerId);
-      if (!entry) continue;
-      const newCondition = clamp(
-        entry.row.condition - 6 - Math.round(fitnessRng() * 8),
-        30,
-        100,
-      );
-      const newForm = clamp(
-        Math.round(entry.row.form * 0.6 + s.rating * 10 * 0.4),
-        1,
-        99,
-      );
-      await admin
-        .from("players")
-        .update({ condition: newCondition, form: newForm })
-        .eq("id", playerId);
-    }
-
-    // 5d. Classement.
-    await applyResultToStandings(
-      admin,
-      season.id,
-      fixture.home_club_id,
-      fixture.away_club_id,
-      result.homeScore,
-      result.awayScore,
-    );
-
-    results.push({
-      matchId: fixture.id,
-      matchday,
-      homeClubId: fixture.home_club_id,
-      awayClubId: fixture.away_club_id,
-      homeName: homeName.name,
-      awayName: awayName.name,
-      homeShort: homeName.short_name,
-      awayShort: awayName.short_name,
-      homeScore: result.homeScore,
-      awayScore: result.awayScore,
-      homeXg: result.homeXg,
-      awayXg: result.awayXg,
+  // 5. Tour de coupe éventuel (journées 5, 12, 19 et 26).
+  let cupRoundLabel: string | null = null;
+  const cupResults: MatchResultSummary[] = [];
+  let cupFixtures: CupFixtureRow[] = [];
+  const due = await findDueCupRound(admin, {
+    worldId: world.id,
+    leagueLabel: season.label,
+    leagueStartedOn: season.started_on ?? world.game_date,
+    leagueMatchday: matchday,
+  });
+  if (due) {
+    cupRoundLabel = due.label;
+    cupFixtures = await prepareCupRound(admin, {
+      worldId: world.id,
+      cupSeasonId: due.cupSeasonId,
+      competitionId: due.competitionId,
+      round: due.round,
+      date: world.game_date,
     });
+    for (const cf of cupFixtures) {
+      cupResults.push(
+        await playFixture(admin, cf, ctx, { knockout: true, leagueSeasonId: null }),
+      );
+    }
+    await admin
+      .from("seasons")
+      .update({ current_matchday: due.round })
+      .eq("id", due.cupSeasonId);
   }
 
   // 6. Avancer le monde.
@@ -368,15 +480,24 @@ export async function simulateNextMatchday(
   await admin.from("seasons").update({ current_matchday: matchday }).eq("id", season.id);
   await admin.from("game_worlds").update({ game_date: newDate }).eq("id", world.id);
 
-  // 6b. Finances hebdomadaires : salaires de tous les clubs + billetterie des
-  // clubs recevants cette journée.
+  // 6b. Finances hebdomadaires : salaires + billetterie (championnat et coupe,
+  // un seul match à domicile compté par club).
+  const leagueHomeClubs = new Set(fixtures.map((f) => f.home_club_id));
   const financeDeltas = await processMatchdayFinances(admin, {
     seasonId: season.id,
     clubIds,
-    homeMatches: fixtures.map((f) => ({
-      homeClubId: f.home_club_id,
-      opponentName: ((f.away as { name: string } | null)?.name) ?? "Adversaire",
-    })),
+    homeMatches: [
+      ...fixtures.map((f) => ({
+        homeClubId: f.home_club_id,
+        opponentName: ((f.away as { name: string } | null)?.name) ?? "Adversaire",
+      })),
+      ...cupFixtures
+        .filter((cf) => !leagueHomeClubs.has(cf.home_club_id))
+        .map((cf) => ({
+          homeClubId: cf.home_club_id,
+          opponentName: cf.away?.name ?? "Adversaire",
+        })),
+    ],
     date: world.game_date,
     rng: mulberry32(hashSeed(`${season.id}:${matchday}:finances`)),
   });
@@ -398,8 +519,10 @@ export async function simulateNextMatchday(
     rng: mulberry32(hashSeed(`${season.id}:${matchday}:training`)),
   });
 
-  // 7. News + notification.
-  const scoreLines = results.map((r) => `${r.homeShort} ${r.homeScore}-${r.awayScore} ${r.awayShort}`);
+  // 7. News + notifications.
+  const scoreLines = results.map(
+    (r) => `${r.homeShort} ${r.homeScore}-${r.awayScore} ${r.awayShort}`,
+  );
   await admin.from("news").insert({
     world_id: world.id,
     season_id: season.id,
@@ -408,6 +531,22 @@ export async function simulateNextMatchday(
     body: scoreLines.join("\n"),
     data: { matchday, results } as unknown as Json,
   });
+
+  if (cupResults.length > 0 && due) {
+    await admin.from("news").insert({
+      world_id: world.id,
+      season_id: due.cupSeasonId,
+      type: "cup",
+      title: `Coupe — ${due.label}`,
+      body: cupResults
+        .map((r) => {
+          const pens = r.penalties ? ` (${r.penalties.home}-${r.penalties.away} tab)` : "";
+          return `${r.homeShort} ${r.homeScore}-${r.awayScore} ${r.awayShort}${pens}`;
+        })
+        .join("\n"),
+      data: { round: due.round, results: cupResults } as unknown as Json,
+    });
+  }
 
   const userResult =
     results.find((r) => r.homeClubId === userClub.id || r.awayClubId === userClub.id) ??
@@ -428,6 +567,30 @@ export async function simulateNextMatchday(
     });
   }
 
+  const userCupMatch =
+    cupResults.find(
+      (r) => r.homeClubId === userClub.id || r.awayClubId === userClub.id,
+    ) ?? null;
+  let userCupResult: MatchdaySummary["userCupResult"] = null;
+  if (userCupMatch && cupRoundLabel) {
+    const qualified = userCupMatch.winnerClubId === userClub.id;
+    userCupResult = { summary: userCupMatch, qualified };
+    const isHome = userCupMatch.homeClubId === userClub.id;
+    const my = isHome ? userCupMatch.homeScore : userCupMatch.awayScore;
+    const opp = isHome ? userCupMatch.awayScore : userCupMatch.homeScore;
+    const opponent = isHome ? userCupMatch.awayName : userCupMatch.homeName;
+    await admin.from("notifications").insert({
+      user_id: userId,
+      world_id: world.id,
+      club_id: userClub.id,
+      type: "cup_result",
+      title: qualified
+        ? `Qualification en coupe ! ${my}-${opp} contre ${opponent}`
+        : `Élimination en coupe : ${my}-${opp} contre ${opponent}`,
+      body: `${cupRoundLabel} de la Coupe de Francie.`,
+    });
+  }
+
   const { count: remaining } = await admin
     .from("matches")
     .select("id", { count: "exact", head: true })
@@ -435,11 +598,15 @@ export async function simulateNextMatchday(
     .eq("status", "scheduled");
 
   return {
+    kind: "matchday",
     matchday,
     worldDate: newDate,
     seasonComplete: (remaining ?? 0) === 0,
     results,
     userResult,
+    cupRoundLabel,
+    cupResults,
+    userCupResult,
     userFinances,
     incomingOffers,
     training,
