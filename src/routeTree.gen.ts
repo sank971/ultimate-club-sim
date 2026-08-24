@@ -16,6 +16,7 @@ import { Route as AuthenticatedClubRouteImport } from './routes/_authenticated/c
 import { Route as AuthenticatedEffectifRouteImport } from './routes/_authenticated/effectif'
 import { Route as AuthenticatedMatchsRouteImport } from './routes/_authenticated/matchs'
 import { Route as AuthenticatedOnboardingRouteImport } from './routes/_authenticated/onboarding'
+import { Route as AuthenticatedTactiqueRouteImport } from './routes/_authenticated/tactique'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -51,6 +52,11 @@ const AuthenticatedOnboardingRoute = AuthenticatedOnboardingRouteImport.update({
   path: '/onboarding',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedTactiqueRoute = AuthenticatedTactiqueRouteImport.update({
+  id: '/tactique',
+  path: '/tactique',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -59,6 +65,7 @@ export interface FileRoutesByFullPath {
   '/effectif': typeof AuthenticatedEffectifRoute
   '/matchs': typeof AuthenticatedMatchsRoute
   '/onboarding': typeof AuthenticatedOnboardingRoute
+  '/tactique': typeof AuthenticatedTactiqueRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -67,6 +74,7 @@ export interface FileRoutesByTo {
   '/effectif': typeof AuthenticatedEffectifRoute
   '/matchs': typeof AuthenticatedMatchsRoute
   '/onboarding': typeof AuthenticatedOnboardingRoute
+  '/tactique': typeof AuthenticatedTactiqueRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -77,12 +85,27 @@ export interface FileRoutesById {
   '/_authenticated/effectif': typeof AuthenticatedEffectifRoute
   '/_authenticated/matchs': typeof AuthenticatedMatchsRoute
   '/_authenticated/onboarding': typeof AuthenticatedOnboardingRoute
+  '/_authenticated/tactique': typeof AuthenticatedTactiqueRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/auth' | '/club' | '/effectif' | '/matchs' | '/onboarding'
+  fullPaths:
+    | '/'
+    | '/auth'
+    | '/club'
+    | '/effectif'
+    | '/matchs'
+    | '/onboarding'
+    | '/tactique'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/auth' | '/club' | '/effectif' | '/matchs' | '/onboarding'
+  to:
+    | '/'
+    | '/auth'
+    | '/club'
+    | '/effectif'
+    | '/matchs'
+    | '/onboarding'
+    | '/tactique'
   id:
     | '__root__'
     | '/'
@@ -92,6 +115,7 @@ export interface FileRouteTypes {
     | '/_authenticated/effectif'
     | '/_authenticated/matchs'
     | '/_authenticated/onboarding'
+    | '/_authenticated/tactique'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -151,6 +175,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedOnboardingRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/tactique': {
+      id: '/_authenticated/tactique'
+      path: '/tactique'
+      fullPath: '/tactique'
+      preLoaderRoute: typeof AuthenticatedTactiqueRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
   }
 }
 
@@ -159,6 +190,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedEffectifRoute: typeof AuthenticatedEffectifRoute
   AuthenticatedMatchsRoute: typeof AuthenticatedMatchsRoute
   AuthenticatedOnboardingRoute: typeof AuthenticatedOnboardingRoute
+  AuthenticatedTactiqueRoute: typeof AuthenticatedTactiqueRoute
 }
 
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
@@ -166,6 +198,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedEffectifRoute: AuthenticatedEffectifRoute,
   AuthenticatedMatchsRoute: AuthenticatedMatchsRoute,
   AuthenticatedOnboardingRoute: AuthenticatedOnboardingRoute,
+  AuthenticatedTactiqueRoute: AuthenticatedTactiqueRoute,
 }
 
 const AuthenticatedRouteRouteWithChildren =

@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 const NAV_ITEMS = [
   { to: "/club", label: "Club" },
   { to: "/effectif", label: "Effectif" },
+  { to: "/tactique", label: "Tactique" },
   { to: "/matchs", label: "Matchs" },
 ] as const;
 
