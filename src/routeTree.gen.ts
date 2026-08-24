@@ -13,6 +13,8 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as AuthenticatedRouteRouteImport } from './routes/_authenticated/route'
 import { Route as AuthRouteImport } from './routes/auth'
 import { Route as AuthenticatedClubRouteImport } from './routes/_authenticated/club'
+import { Route as AuthenticatedEffectifRouteImport } from './routes/_authenticated/effectif'
+import { Route as AuthenticatedMatchsRouteImport } from './routes/_authenticated/matchs'
 import { Route as AuthenticatedOnboardingRouteImport } from './routes/_authenticated/onboarding'
 
 const IndexRoute = IndexRouteImport.update({
@@ -34,6 +36,16 @@ const AuthenticatedClubRoute = AuthenticatedClubRouteImport.update({
   path: '/club',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedEffectifRoute = AuthenticatedEffectifRouteImport.update({
+  id: '/effectif',
+  path: '/effectif',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
+const AuthenticatedMatchsRoute = AuthenticatedMatchsRouteImport.update({
+  id: '/matchs',
+  path: '/matchs',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
 const AuthenticatedOnboardingRoute = AuthenticatedOnboardingRouteImport.update({
   id: '/onboarding',
   path: '/onboarding',
@@ -44,12 +56,16 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/auth': typeof AuthRoute
   '/club': typeof AuthenticatedClubRoute
+  '/effectif': typeof AuthenticatedEffectifRoute
+  '/matchs': typeof AuthenticatedMatchsRoute
   '/onboarding': typeof AuthenticatedOnboardingRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/auth': typeof AuthRoute
   '/club': typeof AuthenticatedClubRoute
+  '/effectif': typeof AuthenticatedEffectifRoute
+  '/matchs': typeof AuthenticatedMatchsRoute
   '/onboarding': typeof AuthenticatedOnboardingRoute
 }
 export interface FileRoutesById {
@@ -58,19 +74,23 @@ export interface FileRoutesById {
   '/_authenticated': typeof AuthenticatedRouteRouteWithChildren
   '/auth': typeof AuthRoute
   '/_authenticated/club': typeof AuthenticatedClubRoute
+  '/_authenticated/effectif': typeof AuthenticatedEffectifRoute
+  '/_authenticated/matchs': typeof AuthenticatedMatchsRoute
   '/_authenticated/onboarding': typeof AuthenticatedOnboardingRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/auth' | '/club' | '/onboarding'
+  fullPaths: '/' | '/auth' | '/club' | '/effectif' | '/matchs' | '/onboarding'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/auth' | '/club' | '/onboarding'
+  to: '/' | '/auth' | '/club' | '/effectif' | '/matchs' | '/onboarding'
   id:
     | '__root__'
     | '/'
     | '/_authenticated'
     | '/auth'
     | '/_authenticated/club'
+    | '/_authenticated/effectif'
+    | '/_authenticated/matchs'
     | '/_authenticated/onboarding'
   fileRoutesById: FileRoutesById
 }
@@ -110,6 +130,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedClubRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/effectif': {
+      id: '/_authenticated/effectif'
+      path: '/effectif'
+      fullPath: '/effectif'
+      preLoaderRoute: typeof AuthenticatedEffectifRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/matchs': {
+      id: '/_authenticated/matchs'
+      path: '/matchs'
+      fullPath: '/matchs'
+      preLoaderRoute: typeof AuthenticatedMatchsRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/onboarding': {
       id: '/_authenticated/onboarding'
       path: '/onboarding'
@@ -122,11 +156,15 @@ declare module '@tanstack/react-router' {
 
 interface AuthenticatedRouteRouteChildren {
   AuthenticatedClubRoute: typeof AuthenticatedClubRoute
+  AuthenticatedEffectifRoute: typeof AuthenticatedEffectifRoute
+  AuthenticatedMatchsRoute: typeof AuthenticatedMatchsRoute
   AuthenticatedOnboardingRoute: typeof AuthenticatedOnboardingRoute
 }
 
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedClubRoute: AuthenticatedClubRoute,
+  AuthenticatedEffectifRoute: AuthenticatedEffectifRoute,
+  AuthenticatedMatchsRoute: AuthenticatedMatchsRoute,
   AuthenticatedOnboardingRoute: AuthenticatedOnboardingRoute,
 }
 
