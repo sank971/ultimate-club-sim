@@ -852,6 +852,35 @@ export type Database = {
           },
         ]
       }
+      player_training: {
+        Row: {
+          focus: string
+          intensity: string
+          player_id: string
+          updated_at: string
+        }
+        Insert: {
+          focus?: string
+          intensity?: string
+          player_id: string
+          updated_at?: string
+        }
+        Update: {
+          focus?: string
+          intensity?: string
+          player_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "player_training_player_id_fkey"
+            columns: ["player_id"]
+            isOneToOne: true
+            referencedRelation: "players"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       players: {
         Row: {
           birth_date: string
