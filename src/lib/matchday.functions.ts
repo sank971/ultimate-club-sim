@@ -21,13 +21,14 @@ export const getSeasonOverview = createServerFn({ method: "GET" })
       .maybeSingle();
     if (!club) return null;
 
-    const { data: season } = await context.supabase
+    const { data: seasonRows } = await context.supabase
       .from("seasons")
-      .select("id, label, current_matchday, status")
+      .select("id, label, current_matchday, status, competition:competitions!inner(type)")
       .eq("world_id", club.world_id)
+      .eq("competition.type", "league")
       .order("started_on", { ascending: false })
-      .limit(1)
-      .single();
+      .limit(1);
+    const season = seasonRows?.[0];
     if (!season) return null;
 
     const [{ data: standings }, { data: matches }] = await Promise.all([
@@ -49,6 +50,72 @@ export const getSeasonOverview = createServerFn({ method: "GET" })
     ]);
 
     return { season, clubId: club.id, standings: standings ?? [], matches: matches ?? [] };
+  });
+
+const CUP_ROUND_LABELS: Record<number, string> = {
+  1: "8es de finale",
+  2: "Quarts de finale",
+  3: "Demi-finales",
+  4: "Finale",
+};
+
+export const getCupOverview = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    const { data: club } = await context.supabase
+      .from("clubs")
+      .select("id, world_id")
+      .eq("manager_id", context.userId)
+      .maybeSingle();
+    if (!club) return null;
+
+    const { data: cupSeasonRows } = await context.supabase
+      .from("seasons")
+      .select("id, label, current_matchday, status, competition:competitions!inner(type)")
+      .eq("world_id", club.world_id)
+      .eq("competition.type", "cup")
+      .order("started_on", { ascending: false })
+      .limit(1);
+    const cupSeason = cupSeasonRows?.[0];
+    if (!cupSeason) return null;
+
+    const { data: matches } = await context.supabase
+      .from("matches")
+      .select(
+        "id, matchday, scheduled_date, status, home_score, away_score, stats, home_club_id, away_club_id, home:clubs!matches_home_club_id_fkey(name, short_name, primary_color), away:clubs!matches_away_club_id_fkey(name, short_name, primary_color)",
+      )
+      .eq("season_id", cupSeason.id)
+      .order("matchday", { ascending: true });
+
+    // Clubs encore en lice : vainqueurs du dernier tour joué.
+    const played = (matches ?? []).filter((m) => m.status === "played");
+    const maxPlayedRound = played.reduce((acc, m) => Math.max(acc, m.matchday), 0);
+    const lastRoundMatches = played.filter((m) => m.matchday === maxPlayedRound);
+    const aliveIds = lastRoundMatches
+      .map((m) => {
+        if (m.home_score == null || m.away_score == null) return null;
+        if (m.home_score > m.away_score) return m.home_club_id;
+        if (m.away_score > m.home_score) return m.away_club_id;
+        const pens = (m.stats as { _penalties?: { home: number; away: number } } | null)
+          ?._penalties;
+        if (!pens) return null;
+        return pens.home > pens.away ? m.home_club_id : m.away_club_id;
+      })
+      .filter((id): id is string => !!id);
+
+    const winnerId =
+      maxPlayedRound === 4 && aliveIds.length === 1 ? aliveIds[0]! : null;
+
+    return {
+      season: { id: cupSeason.id, label: cupSeason.label, status: cupSeason.status },
+      clubId: club.id,
+      roundLabels: CUP_ROUND_LABELS,
+      matches: matches ?? [],
+      aliveIds,
+      winnerId,
+      userEliminated:
+        maxPlayedRound > 0 && !aliveIds.includes(club.id) && winnerId !== club.id,
+    };
   });
 
 export const getMatchDetail = createServerFn({ method: "GET" })
