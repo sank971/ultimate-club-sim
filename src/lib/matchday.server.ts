@@ -283,7 +283,7 @@ export async function simulateNextMatchday(
         player_id: playerId,
         club_id: clubOf.get(playerId)?.clubId ?? fixture.home_club_id,
         is_starter: true,
-        position: clubOf.get(playerId)?.slot ?? null,
+        position: clubOf.get(playerId)?.slot ?? "SUB",
         minutes: 90,
         goals: s.goals,
         assists: s.assists,
