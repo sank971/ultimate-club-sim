@@ -143,6 +143,10 @@
     font-family: "Inter", ui-sans-serif, system-ui, sans-serif;
   }
 
+  .font-display {
+    font-family: "Space Grotesk", "Inter", ui-sans-serif, system-ui, sans-serif;
+  }
+
   .font-mono,
   code {
     font-family: "JetBrains Mono", ui-monospace, monospace;

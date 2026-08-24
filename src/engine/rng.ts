@@ -28,7 +28,7 @@ export function rngFromString(input: string): RNG {
 }
 
 export function pick<T>(rng: RNG, arr: readonly T[]): T {
-  return arr[Math.floor(rng() * arr.length)];
+  return arr[Math.floor(rng() * arr.length)]!;
 }
 
 export function randInt(rng: RNG, min: number, max: number): number {
@@ -58,8 +58,8 @@ export function weightedPick<T>(rng: RNG, items: readonly T[], weights: readonly
   const total = weights.reduce((a, b) => a + b, 0);
   let roll = rng() * total;
   for (let i = 0; i < items.length; i++) {
-    roll -= weights[i];
-    if (roll <= 0) return items[i];
+    roll -= weights[i]!;
+    if (roll <= 0) return items[i]!;
   }
-  return items[items.length - 1];
+  return items[items.length - 1]!;
 }
