@@ -164,26 +164,17 @@ export async function simulateNextMatchday(
   // 3. Données des clubs concernés.
   const clubIds = [...new Set(fixtures.flatMap((f) => [f.home_club_id, f.away_club_id]))];
 
-  const [{ data: tactics }, { data: lineups }, { data: players }, { data: attrs }] =
-    await Promise.all([
-      admin.from("tactics").select("*").in("club_id", clubIds),
-      admin.from("lineups").select("*").in("club_id", clubIds),
-      admin.from("players").select("*").eq("world_id", world.id).in("club_id", clubIds),
-      admin.from("player_attributes").select("*").in(
-        "player_id",
-        // Les ids joueurs ne sont pas encore connus ici ; on filtre après.
-        // Placeholder remplacé ci-dessous.
-        ["00000000-0000-0000-0000-000000000000"],
-      ),
-    ]);
+  const [{ data: tactics }, { data: lineups }, { data: players }] = await Promise.all([
+    admin.from("tactics").select("*").in("club_id", clubIds),
+    admin.from("lineups").select("*").in("club_id", clubIds),
+    admin.from("players").select("*").eq("world_id", world.id).in("club_id", clubIds),
+  ]);
 
-  // Attributs : seconde passe avec les vrais ids.
   const playerIds = (players ?? []).map((p) => p.id);
   const { data: attrRows } = await admin
     .from("player_attributes")
     .select("*")
     .in("player_id", playerIds);
-  void attrs;
 
   const attrByPlayer = new Map(
     (attrRows ?? []).map((a) => {
