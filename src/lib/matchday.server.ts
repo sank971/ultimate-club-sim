@@ -28,6 +28,11 @@ import {
   cupWinnerId,
   type CupFixtureRow,
 } from "./cup.server";
+import {
+  findDueContinentalRound,
+  prepareContinentalRound,
+  CONTINENTAL_NAME,
+} from "./continental.server";
 import { rolloverSeason, type RolloverSummary } from "./season.server";
 
 type Admin = typeof supabaseAdmin;
@@ -61,6 +66,12 @@ export interface MatchdaySummary {
   cupRoundLabel: string | null;
   cupResults: MatchResultSummary[];
   userCupResult: { summary: MatchResultSummary; qualified: boolean } | null;
+  continentalRoundLabel: string | null;
+  continentalResults: MatchResultSummary[];
+  userContinentalResult: {
+    summary: MatchResultSummary;
+    outcome: "qualified" | "eliminated" | "group";
+  } | null;
   userFinances: ClubFinanceDelta | null;
   incomingOffers: number;
   training: TrainingEffectsSummary;
@@ -475,14 +486,47 @@ export async function simulateNextMatchday(
       .eq("id", due.cupSeasonId);
   }
 
+  // 5b. Tour continental éventuel (journées 3, 10, 17, 22 et 28).
+  let continentalRoundLabel: string | null = null;
+  let continentalRound = 0;
+  const continentalResults: MatchResultSummary[] = [];
+  let continentalFixtures: CupFixtureRow[] = [];
+  const dueContinental = await findDueContinentalRound(admin, {
+    worldId: world.id,
+    leagueLabel: season.label,
+    leagueStartedOn: season.started_on ?? world.game_date,
+    leagueMatchday: matchday,
+  });
+  if (dueContinental) {
+    continentalRoundLabel = dueContinental.label;
+    continentalRound = dueContinental.round;
+    continentalFixtures = await prepareContinentalRound(admin, {
+      worldId: world.id,
+      seasonId: dueContinental.seasonId,
+      competitionId: dueContinental.competitionId,
+      round: dueContinental.round,
+      date: world.game_date,
+    });
+    const knockout = dueContinental.round >= 4;
+    for (const cf of continentalFixtures) {
+      continentalResults.push(
+        await playFixture(admin, cf, ctx, { knockout, leagueSeasonId: null }),
+      );
+    }
+    await admin
+      .from("seasons")
+      .update({ current_matchday: dueContinental.round })
+      .eq("id", dueContinental.seasonId);
+  }
+
   // 6. Avancer le monde.
   const newDate = addDays(world.game_date, 7);
   await admin.from("seasons").update({ current_matchday: matchday }).eq("id", season.id);
   await admin.from("game_worlds").update({ game_date: newDate }).eq("id", world.id);
 
-  // 6b. Finances hebdomadaires : salaires + billetterie (championnat et coupe,
-  // un seul match à domicile compté par club).
-  const leagueHomeClubs = new Set(fixtures.map((f) => f.home_club_id));
+  // 6b. Finances hebdomadaires : salaires + billetterie (championnat, coupe et
+  // continentale, un seul match à domicile compté par club).
+  const homeClubsSeen = new Set(fixtures.map((f) => f.home_club_id));
   const financeDeltas = await processMatchdayFinances(admin, {
     seasonId: season.id,
     clubIds,
@@ -492,11 +536,23 @@ export async function simulateNextMatchday(
         opponentName: ((f.away as { name: string } | null)?.name) ?? "Adversaire",
       })),
       ...cupFixtures
-        .filter((cf) => !leagueHomeClubs.has(cf.home_club_id))
-        .map((cf) => ({
-          homeClubId: cf.home_club_id,
-          opponentName: cf.away?.name ?? "Adversaire",
-        })),
+        .filter((cf) => !homeClubsSeen.has(cf.home_club_id))
+        .map((cf) => {
+          homeClubsSeen.add(cf.home_club_id);
+          return {
+            homeClubId: cf.home_club_id,
+            opponentName: cf.away?.name ?? "Adversaire",
+          };
+        }),
+      ...continentalFixtures
+        .filter((cf) => !homeClubsSeen.has(cf.home_club_id))
+        .map((cf) => {
+          homeClubsSeen.add(cf.home_club_id);
+          return {
+            homeClubId: cf.home_club_id,
+            opponentName: cf.away?.name ?? "Adversaire",
+          };
+        }),
     ],
     date: world.game_date,
     rng: mulberry32(hashSeed(`${season.id}:${matchday}:finances`)),
@@ -548,6 +604,25 @@ export async function simulateNextMatchday(
     });
   }
 
+  if (continentalResults.length > 0 && dueContinental) {
+    await admin.from("news").insert({
+      world_id: world.id,
+      season_id: dueContinental.seasonId,
+      type: "continental",
+      title: `${CONTINENTAL_NAME} — ${dueContinental.label}`,
+      body: continentalResults
+        .map((r) => {
+          const pens = r.penalties ? ` (${r.penalties.home}-${r.penalties.away} tab)` : "";
+          return `${r.homeShort} ${r.homeScore}-${r.awayScore} ${r.awayShort}${pens}`;
+        })
+        .join("\n"),
+      data: {
+        round: dueContinental.round,
+        results: continentalResults,
+      } as unknown as Json,
+    });
+  }
+
   const userResult =
     results.find((r) => r.homeClubId === userClub.id || r.awayClubId === userClub.id) ??
     null;
@@ -591,6 +666,41 @@ export async function simulateNextMatchday(
     });
   }
 
+  const userContinentalMatch =
+    continentalResults.find(
+      (r) => r.homeClubId === userClub.id || r.awayClubId === userClub.id,
+    ) ?? null;
+  let userContinentalResult: MatchdaySummary["userContinentalResult"] = null;
+  if (userContinentalMatch && continentalRoundLabel) {
+    const isKnockout = continentalRound >= 4;
+    const qualified = userContinentalMatch.winnerClubId === userClub.id;
+    const outcome = isKnockout ? (qualified ? "qualified" : "eliminated") : "group";
+    userContinentalResult = { summary: userContinentalMatch, outcome };
+    const isHome = userContinentalMatch.homeClubId === userClub.id;
+    const my = isHome ? userContinentalMatch.homeScore : userContinentalMatch.awayScore;
+    const opp = isHome ? userContinentalMatch.awayScore : userContinentalMatch.homeScore;
+    const opponent = isHome
+      ? userContinentalMatch.awayName
+      : userContinentalMatch.homeName;
+    let title: string;
+    if (outcome === "qualified") {
+      title = `Qualification en ${CONTINENTAL_NAME} ! ${my}-${opp} contre ${opponent}`;
+    } else if (outcome === "eliminated") {
+      title = `Élimination en ${CONTINENTAL_NAME} : ${my}-${opp} contre ${opponent}`;
+    } else {
+      const label = my > opp ? "Victoire" : my < opp ? "Défaite" : "Match nul";
+      title = `${CONTINENTAL_NAME} : ${label} ${my}-${opp} contre ${opponent}`;
+    }
+    await admin.from("notifications").insert({
+      user_id: userId,
+      world_id: world.id,
+      club_id: userClub.id,
+      type: "continental_result",
+      title,
+      body: `${continentalRoundLabel} de la ${CONTINENTAL_NAME}.`,
+    });
+  }
+
   const { count: remaining } = await admin
     .from("matches")
     .select("id", { count: "exact", head: true })
@@ -607,6 +717,9 @@ export async function simulateNextMatchday(
     cupRoundLabel,
     cupResults,
     userCupResult,
+    continentalRoundLabel,
+    continentalResults,
+    userContinentalResult,
     userFinances,
     incomingOffers,
     training,

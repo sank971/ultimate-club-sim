@@ -79,6 +79,24 @@ function ClubDashboard() {
           `Saison ${summary.previousLabel} terminée : ${summary.championName} champion ! Vous finissez ${summary.userRank}e (objectif ${summary.objectiveMet ? "atteint" : "manqué"}, prime ${formatMoney(summary.userPrize)}).`,
           { duration: 8000 },
         );
+        if (summary.continentalWinnerName) {
+          toast.success(
+            `${summary.continentalWinnerName} remporte la Ligue Continentale !`,
+            { duration: 6000 },
+          );
+        }
+        const AWARD_LABELS: Record<string, string> = {
+          top_scorer: "Meilleur buteur",
+          top_assists: "Meilleur passeur",
+          best_player: "Joueur de la saison",
+          best_young: "Meilleur espoir",
+        };
+        for (const award of summary.awards) {
+          toast.info(
+            `${AWARD_LABELS[award.category] ?? award.category} : ${award.playerName} (${award.clubName})`,
+            { duration: 6000 },
+          );
+        }
         toast.info(`La saison ${summary.newLabel} démarre. Bonne chance !`);
       } else {
         const r = summary.userResult;
@@ -104,6 +122,27 @@ function ClubDashboard() {
             toast.success(`Coupe (${summary.cupRoundLabel}) : qualification ${my}-${opp}${pens} contre ${opponent} !`);
           } else {
             toast.error(`Coupe (${summary.cupRoundLabel}) : élimination ${my}-${opp}${pens} contre ${opponent}.`);
+          }
+        }
+        if (summary.userContinentalResult) {
+          const c = summary.userContinentalResult.summary;
+          const isHome = c.homeClubId === club.id;
+          const my = isHome ? c.homeScore : c.awayScore;
+          const opp = isHome ? c.awayScore : c.homeScore;
+          const opponent = isHome ? c.awayShort : c.homeShort;
+          const outcome = summary.userContinentalResult.outcome;
+          if (outcome === "qualified") {
+            toast.success(
+              `Ligue Continentale (${summary.continentalRoundLabel}) : qualification ${my}-${opp} contre ${opponent} !`,
+            );
+          } else if (outcome === "eliminated") {
+            toast.error(
+              `Ligue Continentale (${summary.continentalRoundLabel}) : élimination ${my}-${opp} contre ${opponent}.`,
+            );
+          } else {
+            toast.info(
+              `Ligue Continentale (${summary.continentalRoundLabel}) : ${my}-${opp} contre ${opponent}.`,
+            );
           }
         }
         if (summary.userFinances) {

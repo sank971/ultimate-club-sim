@@ -980,6 +980,107 @@ export type Database = {
         }
         Relationships: []
       }
+      season_awards: {
+        Row: {
+          category: string
+          club_id: string
+          created_at: string
+          id: string
+          player_id: string
+          season_id: string
+          stat_value: number
+          world_id: string
+        }
+        Insert: {
+          category: string
+          club_id: string
+          created_at?: string
+          id?: string
+          player_id: string
+          season_id: string
+          stat_value: number
+          world_id: string
+        }
+        Update: {
+          category?: string
+          club_id?: string
+          created_at?: string
+          id?: string
+          player_id?: string
+          season_id?: string
+          stat_value?: number
+          world_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "season_awards_club_id_fkey"
+            columns: ["club_id"]
+            isOneToOne: false
+            referencedRelation: "clubs"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "season_awards_player_id_fkey"
+            columns: ["player_id"]
+            isOneToOne: false
+            referencedRelation: "players"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "season_awards_season_id_fkey"
+            columns: ["season_id"]
+            isOneToOne: false
+            referencedRelation: "seasons"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "season_awards_world_id_fkey"
+            columns: ["world_id"]
+            isOneToOne: false
+            referencedRelation: "game_worlds"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      season_groups: {
+        Row: {
+          club_id: string
+          created_at: string
+          group_label: string
+          id: string
+          season_id: string
+        }
+        Insert: {
+          club_id: string
+          created_at?: string
+          group_label: string
+          id?: string
+          season_id: string
+        }
+        Update: {
+          club_id?: string
+          created_at?: string
+          group_label?: string
+          id?: string
+          season_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "season_groups_club_id_fkey"
+            columns: ["club_id"]
+            isOneToOne: false
+            referencedRelation: "clubs"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "season_groups_season_id_fkey"
+            columns: ["season_id"]
+            isOneToOne: false
+            referencedRelation: "seasons"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       seasons: {
         Row: {
           competition_id: string

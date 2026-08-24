@@ -7,6 +7,8 @@ import type { Json } from "@/integrations/supabase/types";
 import { mulberry32, hashSeed } from "@/engine/rng";
 import { generateRoundRobin } from "@/engine/schedule";
 import { cupWinnerId, CUP_NAME } from "./cup.server";
+import { CONTINENTAL_NAME } from "./continental.server";
+import { computeSeasonAwards, AWARD_LABELS, type SeasonAwardResult } from "./awards.server";
 
 type Admin = typeof supabaseAdmin;
 
@@ -18,6 +20,8 @@ export interface RolloverSummary {
   newGameDate: string;
   championName: string;
   cupWinnerName: string | null;
+  continentalWinnerName: string | null;
+  awards: SeasonAwardResult[];
   userRank: number;
   userPrize: number;
   objectiveMet: boolean;
@@ -196,15 +200,97 @@ export async function rolloverSeason(
     }
   }
 
+  // 3b. Vainqueur de la coupe continentale (finale = tour 5).
+  let continentalWinnerName: string | null = null;
+  const { data: contComp } = await admin
+    .from("competitions")
+    .select("id")
+    .eq("world_id", world.id)
+    .eq("type", "continental")
+    .maybeSingle();
+  let continentalSeasonId: string | null = null;
+  if (contComp) {
+    const { data: contSeason } = await admin
+      .from("seasons")
+      .select("id")
+      .eq("competition_id", contComp.id)
+      .eq("label", leagueSeason.label)
+      .maybeSingle();
+    continentalSeasonId = contSeason?.id ?? null;
+    if (continentalSeasonId) {
+      const { data: finalMatch } = await admin
+        .from("matches")
+        .select("home_club_id, away_club_id, home_score, away_score, stats")
+        .eq("season_id", continentalSeasonId)
+        .eq("matchday", 5)
+        .eq("status", "played")
+        .maybeSingle();
+      const winnerId = finalMatch ? cupWinnerId(finalMatch) : null;
+      if (winnerId) {
+        continentalWinnerName = clubById.get(winnerId)?.name ?? null;
+        const winner = clubById.get(winnerId);
+        if (winner) {
+          await admin
+            .from("clubs")
+            .update({ balance: winner.balance + 5_000_000 })
+            .eq("id", winnerId);
+          financeRows.push({
+            club_id: winnerId,
+            season_id: continentalSeasonId,
+            category: "prize",
+            amount: 5_000_000,
+            description: `Victoire en ${CONTINENTAL_NAME}`,
+            occurred_on: world.game_date,
+          });
+        }
+      }
+    }
+  }
+
   if (financeRows.length > 0) {
     const { error } = await admin.from("club_finances").insert(financeRows);
     if (error) throw new Error(`Finances de fin de saison: ${error.message}`);
+  }
+
+  // 3c. Récompenses individuelles de la saison écoulée.
+  const awards = await computeSeasonAwards(admin, {
+    worldId: world.id,
+    leagueSeasonId: leagueSeason.id,
+    leagueLabel: leagueSeason.label,
+    seasonEndDate: world.game_date,
+  });
+  for (const award of awards) {
+    const value =
+      award.category === "top_scorer"
+        ? `${award.statValue} buts`
+        : award.category === "top_assists"
+          ? `${award.statValue} passes`
+          : `${(award.statValue / 100).toFixed(2).replace(".", ",")} de moyenne`;
+    await admin.from("news").insert({
+      world_id: world.id,
+      season_id: leagueSeason.id,
+      type: "award",
+      title: `${AWARD_LABELS[award.category] ?? award.category} : ${award.playerName}`,
+      body: `${award.playerName} (${award.clubName}) remporte le trophée « ${AWARD_LABELS[award.category] ?? award.category} » de la saison ${leagueSeason.label} avec ${value}.`,
+      data: {
+        category: award.category,
+        playerId: award.playerId,
+        clubId: award.clubId,
+        statValue: award.statValue,
+      } as unknown as Json,
+    });
   }
 
   // 4. Clôture des saisons écoulées + expiration des offres en attente.
   await admin.from("seasons").update({ status: "completed" }).eq("id", leagueSeason.id);
   if (cupSeasonId) {
     await admin.from("seasons").update({ status: "completed" }).eq("id", cupSeasonId);
+  }
+  if (continentalSeasonId) {
+    await admin
+      .from("seasons")
+      .update({ status: "completed" })
+      .eq("id", continentalSeasonId);
   }
   await admin
     .from("transfer_offers")
@@ -289,11 +375,15 @@ export async function rolloverSeason(
     body:
       `La saison ${leagueSeason.label} s'achève. ${championName} remporte le titre.` +
       (cupWinnerName ? ` ${cupWinnerName} soulève la ${CUP_NAME}.` : "") +
+      (continentalWinnerName
+        ? ` ${continentalWinnerName} triomphe en ${CONTINENTAL_NAME}.`
+        : "") +
       ` Rendez-vous le 1er août pour la saison ${newLabel}.`,
     data: {
       label: leagueSeason.label,
       champion: championName,
       cupWinner: cupWinnerName,
+      continentalWinner: continentalWinnerName,
       finalStandings: standings.map((s, i) => ({
         rank: i + 1,
         clubId: s.club_id,
@@ -311,6 +401,18 @@ export async function rolloverSeason(
     body: `Prime de classement : ${userPrize.toLocaleString("fr-FR")} €. La saison ${newLabel} démarre le 1er août.`,
   });
 
+  const userAwards = awards.filter((a) => a.clubId === userClub.id);
+  for (const award of userAwards) {
+    await admin.from("notifications").insert({
+      user_id: userId,
+      world_id: world.id,
+      club_id: userClub.id,
+      type: "award",
+      title: `${award.playerName} remporte le trophée « ${AWARD_LABELS[award.category] ?? award.category} » !`,
+      body: `Récompense individuelle de la saison ${leagueSeason.label}.`,
+    });
+  }
+
   return {
     kind: "rollover",
     previousLabel: leagueSeason.label,
@@ -319,6 +421,8 @@ export async function rolloverSeason(
     newGameDate: newStart,
     championName,
     cupWinnerName,
+    continentalWinnerName,
+    awards,
     userRank,
     userPrize,
     objectiveMet,

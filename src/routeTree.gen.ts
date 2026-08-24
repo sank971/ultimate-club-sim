@@ -17,6 +17,7 @@ import { Route as AuthenticatedEffectifRouteImport } from './routes/_authenticat
 import { Route as AuthenticatedEntrainementRouteImport } from './routes/_authenticated/entrainement'
 import { Route as AuthenticatedFinancesRouteImport } from './routes/_authenticated/finances'
 import { Route as AuthenticatedMatchsRouteImport } from './routes/_authenticated/matchs'
+import { Route as AuthenticatedNewsRouteImport } from './routes/_authenticated/news'
 import { Route as AuthenticatedOnboardingRouteImport } from './routes/_authenticated/onboarding'
 import { Route as AuthenticatedTactiqueRouteImport } from './routes/_authenticated/tactique'
 import { Route as AuthenticatedTransfertsRouteImport } from './routes/_authenticated/transferts'
@@ -62,6 +63,11 @@ const AuthenticatedMatchsRoute = AuthenticatedMatchsRouteImport.update({
   path: '/matchs',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedNewsRoute = AuthenticatedNewsRouteImport.update({
+  id: '/news',
+  path: '/news',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
 const AuthenticatedOnboardingRoute = AuthenticatedOnboardingRouteImport.update({
   id: '/onboarding',
   path: '/onboarding',
@@ -92,6 +98,7 @@ export interface FileRoutesByFullPath {
   '/entrainement': typeof AuthenticatedEntrainementRoute
   '/finances': typeof AuthenticatedFinancesRoute
   '/matchs': typeof AuthenticatedMatchsRoute
+  '/news': typeof AuthenticatedNewsRoute
   '/onboarding': typeof AuthenticatedOnboardingRoute
   '/tactique': typeof AuthenticatedTactiqueRoute
   '/transferts': typeof AuthenticatedTransfertsRoute
@@ -105,6 +112,7 @@ export interface FileRoutesByTo {
   '/entrainement': typeof AuthenticatedEntrainementRoute
   '/finances': typeof AuthenticatedFinancesRoute
   '/matchs': typeof AuthenticatedMatchsRoute
+  '/news': typeof AuthenticatedNewsRoute
   '/onboarding': typeof AuthenticatedOnboardingRoute
   '/tactique': typeof AuthenticatedTactiqueRoute
   '/transferts': typeof AuthenticatedTransfertsRoute
@@ -120,6 +128,7 @@ export interface FileRoutesById {
   '/_authenticated/entrainement': typeof AuthenticatedEntrainementRoute
   '/_authenticated/finances': typeof AuthenticatedFinancesRoute
   '/_authenticated/matchs': typeof AuthenticatedMatchsRoute
+  '/_authenticated/news': typeof AuthenticatedNewsRoute
   '/_authenticated/onboarding': typeof AuthenticatedOnboardingRoute
   '/_authenticated/tactique': typeof AuthenticatedTactiqueRoute
   '/_authenticated/transferts': typeof AuthenticatedTransfertsRoute
@@ -135,6 +144,7 @@ export interface FileRouteTypes {
     | '/entrainement'
     | '/finances'
     | '/matchs'
+    | '/news'
     | '/onboarding'
     | '/tactique'
     | '/transferts'
@@ -148,6 +158,7 @@ export interface FileRouteTypes {
     | '/entrainement'
     | '/finances'
     | '/matchs'
+    | '/news'
     | '/onboarding'
     | '/tactique'
     | '/transferts'
@@ -162,6 +173,7 @@ export interface FileRouteTypes {
     | '/_authenticated/entrainement'
     | '/_authenticated/finances'
     | '/_authenticated/matchs'
+    | '/_authenticated/news'
     | '/_authenticated/onboarding'
     | '/_authenticated/tactique'
     | '/_authenticated/transferts'
@@ -232,6 +244,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedMatchsRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/news': {
+      id: '/_authenticated/news'
+      path: '/news'
+      fullPath: '/news'
+      preLoaderRoute: typeof AuthenticatedNewsRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/onboarding': {
       id: '/_authenticated/onboarding'
       path: '/onboarding'
@@ -269,6 +288,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedEntrainementRoute: typeof AuthenticatedEntrainementRoute
   AuthenticatedFinancesRoute: typeof AuthenticatedFinancesRoute
   AuthenticatedMatchsRoute: typeof AuthenticatedMatchsRoute
+  AuthenticatedNewsRoute: typeof AuthenticatedNewsRoute
   AuthenticatedOnboardingRoute: typeof AuthenticatedOnboardingRoute
   AuthenticatedTactiqueRoute: typeof AuthenticatedTactiqueRoute
   AuthenticatedTransfertsRoute: typeof AuthenticatedTransfertsRoute
@@ -281,6 +301,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedEntrainementRoute: AuthenticatedEntrainementRoute,
   AuthenticatedFinancesRoute: AuthenticatedFinancesRoute,
   AuthenticatedMatchsRoute: AuthenticatedMatchsRoute,
+  AuthenticatedNewsRoute: AuthenticatedNewsRoute,
   AuthenticatedOnboardingRoute: AuthenticatedOnboardingRoute,
   AuthenticatedTactiqueRoute: AuthenticatedTactiqueRoute,
   AuthenticatedTransfertsRoute: AuthenticatedTransfertsRoute,
