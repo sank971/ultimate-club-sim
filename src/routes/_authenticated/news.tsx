@@ -28,6 +28,7 @@ const TYPE_STYLES: Record<string, string> = {
   transfer: "border-primary/40 bg-primary/10 text-primary",
   award: "border-warning/40 bg-warning/10 text-warning",
   season_end: "border-success/40 bg-success/10 text-success",
+  academy: "border-success/40 bg-success/10 text-success",
 };
 
 const AWARD_LABELS: Record<string, string> = {

@@ -26,6 +26,7 @@ export const getPlayerDetail = createServerFn({ method: "GET" })
       { data: matchRows },
       { data: transferRows },
       { data: world },
+      { data: progressRows },
     ] = await Promise.all([
       context.supabase
         .from("player_contracts")
@@ -54,6 +55,13 @@ export const getPlayerDetail = createServerFn({ method: "GET" })
         .select("game_date")
         .eq("id", player.world_id)
         .single(),
+      context.supabase
+        .from("player_progress")
+        .select("*")
+        .eq("player_id", data.playerId)
+        .order("occurred_on", { ascending: false })
+        .order("id", { ascending: false })
+        .limit(40),
     ]);
 
     const played = (matchRows ?? []).filter(
@@ -93,5 +101,6 @@ export const getPlayerDetail = createServerFn({ method: "GET" })
       },
       recentMatches,
       transfers: transferRows ?? [],
+      progress: progressRows ?? [],
     };
   });

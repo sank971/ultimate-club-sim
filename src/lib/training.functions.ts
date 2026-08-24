@@ -26,7 +26,7 @@ export const getTrainingSetup = createServerFn({ method: "GET" })
 
     const { data: players } = await context.supabase
       .from("players")
-      .select("id, first_name, last_name, birth_date, primary_position, overall, form, fatigue")
+      .select("id, first_name, last_name, birth_date, primary_position, overall, form, fatigue, hidden:player_hidden_attributes(potential)")
       .eq("club_id", club.id)
       .order("overall", { ascending: false });
 
@@ -46,6 +46,7 @@ export const getTrainingSetup = createServerFn({ method: "GET" })
       gameDate,
       players: (players ?? []).map((p) => ({
         ...p,
+        potential: (p.hidden as { potential: number } | null)?.potential ?? null,
         focus: trainingByPlayer.get(p.id)?.focus ?? "balanced",
         intensity: trainingByPlayer.get(p.id)?.intensity ?? "normal",
       })),

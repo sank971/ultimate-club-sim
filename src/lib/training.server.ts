@@ -101,6 +101,7 @@ export async function applyWeeklyTraining(
     if (bumpEntries.length > 0) {
       const merged: Record<string, unknown> = { ...attrRow };
       delete merged["player_id"];
+      const oldAttrs = attrRow as unknown as Record<string, number>;
       for (const [attr, inc] of bumpEntries) {
         merged[attr] = Math.min(99, ((merged[attr] as number) ?? 0) + inc);
       }
@@ -113,9 +114,29 @@ export async function applyWeeklyTraining(
         player.primary_position as PositionCode,
         merged as unknown as GeneratedPlayerAttributes,
       );
+
+      // Journal de progression : un enregistrement par attribut gagné, plus
+      // l'évolution du général le cas échéant.
+      const progressRows = bumpEntries.map(([attr, inc]) => ({
+        player_id: player.id,
+        occurred_on: gameDate,
+        attribute: attr,
+        old_value: oldAttrs[attr] ?? 0,
+        new_value: Math.min(99, (oldAttrs[attr] ?? 0) + inc),
+        focus: row.focus,
+      }));
       if (newOverall !== player.overall) {
         newMarketValue = computeMarketValue(newOverall, age, hid.potential);
+        progressRows.push({
+          player_id: player.id,
+          occurred_on: gameDate,
+          attribute: "overall",
+          old_value: player.overall,
+          new_value: newOverall,
+          focus: row.focus,
+        });
       }
+      await admin.from("player_progress").insert(progressRows);
       summary.improved.push(name);
     }
 

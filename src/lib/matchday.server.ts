@@ -21,6 +21,7 @@ import { clamp, mulberry32, hashSeed } from "@/engine/rng";
 import { processMatchdayFinances, type ClubFinanceDelta } from "./finances.server";
 import { generateIncomingOffers } from "./transfers.server";
 import { applyWeeklyTraining, type TrainingEffectsSummary } from "./training.server";
+import { processAcademyWeekly } from "./academy.server";
 import {
   findDueCupRound,
   prepareCupRound,
@@ -75,6 +76,7 @@ export interface MatchdaySummary {
   userFinances: ClubFinanceDelta | null;
   incomingOffers: number;
   training: TrainingEffectsSummary;
+  academyIntake: string[];
 }
 
 export type PlayMatchdayResult = MatchdaySummary | RolloverSummary;
@@ -369,7 +371,7 @@ export async function simulateNextMatchday(
   // 1. Club de l'utilisateur + monde + saison de championnat.
   const { data: userClub } = await admin
     .from("clubs")
-    .select("id, name, short_name, world_id")
+    .select("id, name, short_name, reputation, world_id")
     .eq("manager_id", userId)
     .maybeSingle();
   if (!userClub) throw new Error("Aucun club géré.");
@@ -575,6 +577,28 @@ export async function simulateNextMatchday(
     rng: mulberry32(hashSeed(`${season.id}:${matchday}:training`)),
   });
 
+  // 6e. Centre de formation : détection de prospects et croissance naturelle.
+  const academyIntake = await processAcademyWeekly(admin, {
+    worldId: world.id,
+    clubId: userClub.id,
+    clubReputation: userClub.reputation,
+    gameDate: newDate,
+    rng: mulberry32(hashSeed(`${season.id}:${matchday}:academy`)),
+  });
+  if (academyIntake.length > 0) {
+    await admin.from("notifications").insert({
+      user_id: userId,
+      world_id: world.id,
+      club_id: userClub.id,
+      type: "academy",
+      title:
+        academyIntake.length === 1
+          ? "Centre de formation : un nouveau prospect"
+          : `Centre de formation : ${academyIntake.length} nouveaux prospects`,
+      body: `${academyIntake.join(", ")} ${academyIntake.length === 1 ? "rejoint" : "rejoignent"} le centre de formation.`,
+    });
+  }
+
   // 7. News + notifications.
   const scoreLines = results.map(
     (r) => `${r.homeShort} ${r.homeScore}-${r.awayScore} ${r.awayShort}`,
@@ -723,6 +747,7 @@ export async function simulateNextMatchday(
     userFinances,
     incomingOffers,
     training,
+    academyIntake,
   };
 }
 
