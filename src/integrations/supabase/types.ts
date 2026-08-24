@@ -14,6 +14,79 @@ export type Database = {
   }
   public: {
     Tables: {
+      academy_prospects: {
+        Row: {
+          birth_date: string
+          club_id: string
+          created_at: string
+          first_name: string
+          id: string
+          last_name: string
+          nationality: string
+          overall: number
+          potential: number
+          primary_position: string
+          promoted_on: string | null
+          promoted_player_id: string | null
+          status: string
+          world_id: string
+        }
+        Insert: {
+          birth_date: string
+          club_id: string
+          created_at?: string
+          first_name: string
+          id?: string
+          last_name: string
+          nationality: string
+          overall: number
+          potential: number
+          primary_position: string
+          promoted_on?: string | null
+          promoted_player_id?: string | null
+          status?: string
+          world_id: string
+        }
+        Update: {
+          birth_date?: string
+          club_id?: string
+          created_at?: string
+          first_name?: string
+          id?: string
+          last_name?: string
+          nationality?: string
+          overall?: number
+          potential?: number
+          primary_position?: string
+          promoted_on?: string | null
+          promoted_player_id?: string | null
+          status?: string
+          world_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "academy_prospects_club_id_fkey"
+            columns: ["club_id"]
+            isOneToOne: false
+            referencedRelation: "clubs"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "academy_prospects_promoted_player_id_fkey"
+            columns: ["promoted_player_id"]
+            isOneToOne: false
+            referencedRelation: "players"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "academy_prospects_world_id_fkey"
+            columns: ["world_id"]
+            isOneToOne: false
+            referencedRelation: "game_worlds"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       club_finances: {
         Row: {
           amount: number
@@ -845,6 +918,47 @@ export type Database = {
         Relationships: [
           {
             foreignKeyName: "player_injuries_player_id_fkey"
+            columns: ["player_id"]
+            isOneToOne: false
+            referencedRelation: "players"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      player_progress: {
+        Row: {
+          attribute: string
+          created_at: string
+          focus: string
+          id: string
+          new_value: number
+          occurred_on: string
+          old_value: number
+          player_id: string
+        }
+        Insert: {
+          attribute: string
+          created_at?: string
+          focus?: string
+          id?: string
+          new_value: number
+          occurred_on: string
+          old_value: number
+          player_id: string
+        }
+        Update: {
+          attribute?: string
+          created_at?: string
+          focus?: string
+          id?: string
+          new_value?: number
+          occurred_on?: string
+          old_value?: number
+          player_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "player_progress_player_id_fkey"
             columns: ["player_id"]
             isOneToOne: false
             referencedRelation: "players"
