@@ -95,12 +95,24 @@ function ClubDashboard() {
           `${summary.incomingOffers} offre(s) reçue(s) pour vos joueurs — onglet Transferts`,
         );
       }
+      if (summary.training.improved.length > 0 || summary.training.injuries.length > 0) {
+        const parts: string[] = [];
+        if (summary.training.improved.length > 0) {
+          parts.push(`${summary.training.improved.length} joueur(s) progressent à l'entraînement`);
+        }
+        if (summary.training.injuries.length > 0) {
+          parts.push(`blessure à l'entraînement : ${summary.training.injuries.join(", ")}`);
+        }
+        toast.info(`Entraînement : ${parts.join(" · ")}`);
+      }
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["season-overview"] }),
         queryClient.invalidateQueries({ queryKey: ["my-club"] }),
         queryClient.invalidateQueries({ queryKey: ["squad"] }),
         queryClient.invalidateQueries({ queryKey: ["finances"] }),
         queryClient.invalidateQueries({ queryKey: ["transfer-market"] }),
+        queryClient.invalidateQueries({ queryKey: ["notifications"] }),
+        queryClient.invalidateQueries({ queryKey: ["training"] }),
       ]);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Simulation impossible.");
