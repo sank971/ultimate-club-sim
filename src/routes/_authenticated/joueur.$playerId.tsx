@@ -14,7 +14,10 @@ export const Route = createFileRoute("/_authenticated/joueur/$playerId")({
   head: () => ({
     meta: [
       { title: "Joueur — Matchday" },
-      { name: "description", content: "Fiche détaillée du joueur : attributs, statistiques et carrière." },
+      {
+        name: "description",
+        content: "Fiche détaillée du joueur : attributs, statistiques et carrière.",
+      },
     ],
   }),
   component: PlayerPage,
@@ -75,6 +78,18 @@ const GK_GROUP = {
   ] as { key: keyof Attrs; label: string }[],
 };
 
+const ATTRIBUTE_LABELS = Object.fromEntries(
+  [...ATTR_GROUPS, GK_GROUP].flatMap((group) => group.keys.map(({ key, label }) => [key, label])),
+) as Record<string, string>;
+
+const formatProgressDate = (date: string) =>
+  new Date(`${date}T00:00:00Z`).toLocaleDateString("fr-FR", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+
 function barTone(v: number): string {
   if (v >= 75) return "bg-accent";
   if (v >= 60) return "bg-success";
@@ -93,9 +108,19 @@ function RadarChart({ axes }: { axes: { label: string; value: number }[] }) {
     cy + Math.sin(angleAt(i)) * r,
   ];
   const ring = (f: number) =>
-    axes.map((_, i) => pt(i, maxR * f).map((n) => n.toFixed(1)).join(",")).join(" ");
+    axes
+      .map((_, i) =>
+        pt(i, maxR * f)
+          .map((n) => n.toFixed(1))
+          .join(","),
+      )
+      .join(" ");
   const data = axes
-    .map((a, i) => pt(i, (Math.min(a.value, 99) / 100) * maxR).map((n) => n.toFixed(1)).join(","))
+    .map((a, i) =>
+      pt(i, (Math.min(a.value, 99) / 100) * maxR)
+        .map((n) => n.toFixed(1))
+        .join(","),
+    )
     .join(" ");
 
   return (
@@ -155,8 +180,17 @@ function PlayerPage() {
     );
   }
 
-  const { player, contract, injuries, seasonStats, recentMatches, transfers, gameDate, isOwnClub } =
-    data;
+  const {
+    player,
+    contract,
+    injuries,
+    seasonStats,
+    recentMatches,
+    transfers,
+    progress,
+    gameDate,
+    isOwnClub,
+  } = data;
   const attrs = player.attrs as Attrs | null;
   const hidden = player.hidden as { potential?: number } | null;
   const club = player.club as {
@@ -305,7 +339,10 @@ function PlayerPage() {
                   value: seasonStats.avgRating != null ? seasonStats.avgRating.toFixed(1) : "—",
                 },
               ].map((s) => (
-                <div key={s.label} className="rounded-md border border-border bg-background/40 py-3">
+                <div
+                  key={s.label}
+                  className="rounded-md border border-border bg-background/40 py-3"
+                >
                   <p className="font-display text-xl font-semibold text-foreground">{s.value}</p>
                   <p className="mt-1 font-mono text-[10px] tracking-widest text-muted-foreground">
                     {s.label.toUpperCase()}
@@ -330,10 +367,15 @@ function PlayerPage() {
                 { label: "Échéance", value: contract ? contract.end_date : "—" },
                 {
                   label: "Statut",
-                  value: contract ? (SQUAD_STATUS_LABELS[contract.squad_status] ?? contract.squad_status) : "—",
+                  value: contract
+                    ? (SQUAD_STATUS_LABELS[contract.squad_status] ?? contract.squad_status)
+                    : "—",
                 },
               ].map((s) => (
-                <div key={s.label} className="rounded-md border border-border bg-background/40 py-3">
+                <div
+                  key={s.label}
+                  className="rounded-md border border-border bg-background/40 py-3"
+                >
                   <p className="text-sm font-medium text-foreground">{s.value}</p>
                   <p className="mt-1 font-mono text-[10px] tracking-widest text-muted-foreground">
                     {s.label.toUpperCase()}
@@ -344,6 +386,84 @@ function PlayerPage() {
           </Card>
         </div>
       </div>
+
+      {hidden?.potential != null && (
+        <div className="mt-6 grid gap-6 lg:grid-cols-2">
+          <Card className="animate-in-up border-border bg-card/70">
+            <CardHeader>
+              <CardTitle className="font-mono text-xs tracking-[0.25em] text-accent">
+                POTENTIEL
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className="mb-3 flex items-end justify-between">
+                <div>
+                  <p className="text-sm text-muted-foreground">Niveau actuel</p>
+                  <p className="font-display text-3xl font-semibold">{player.overall}</p>
+                </div>
+                <div className="text-right">
+                  <p className="text-sm text-muted-foreground">Potentiel</p>
+                  <p className="font-display text-3xl font-semibold text-accent">
+                    {hidden.potential}
+                  </p>
+                </div>
+              </div>
+              <div className="h-3 overflow-hidden rounded-full bg-muted">
+                <div
+                  className="h-full rounded-full bg-accent transition-all"
+                  style={{
+                    width: `${Math.min(100, (player.overall / Math.max(hidden.potential, 1)) * 100)}%`,
+                  }}
+                />
+              </div>
+              <p className="mt-2 text-xs text-muted-foreground">
+                Marge de progression estimée : {Math.max(0, hidden.potential - player.overall)}{" "}
+                points
+              </p>
+            </CardContent>
+          </Card>
+
+          <Card className="animate-in-up border-border bg-card/70">
+            <CardHeader>
+              <CardTitle className="font-mono text-xs tracking-[0.25em] text-accent">
+                PROGRESSION
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              {progress.length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  Aucun gain enregistré pour le moment.
+                </p>
+              ) : (
+                <div className="max-h-64 space-y-2 overflow-y-auto pr-1">
+                  {progress.map((entry) => (
+                    <div
+                      key={entry.id}
+                      className="flex items-center justify-between gap-3 rounded-md border border-border bg-background/40 px-3 py-2"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-medium">
+                          {entry.attribute === "overall"
+                            ? "Note générale"
+                            : (ATTRIBUTE_LABELS[entry.attribute] ?? entry.attribute)}
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          {formatProgressDate(entry.occurred_on)}
+                        </p>
+                      </div>
+                      <p className="shrink-0 font-mono text-sm">
+                        <span className="text-muted-foreground">{entry.old_value}</span>
+                        <span className="mx-1.5">→</span>
+                        <span className="font-semibold text-success">{entry.new_value}</span>
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </div>
+      )}
 
       {/* Attributs */}
       {attrs && (
@@ -363,7 +483,10 @@ function PlayerPage() {
                   {group.keys.map(({ key, label }) => {
                     const value = Number(attrs[key] ?? 0);
                     return (
-                      <div key={key} className="grid grid-cols-[6.5rem_1fr_2rem] items-center gap-2">
+                      <div
+                        key={key}
+                        className="grid grid-cols-[6.5rem_1fr_2rem] items-center gap-2"
+                      >
                         <span className="truncate text-xs text-muted-foreground">{label}</span>
                         <div className="h-1.5 overflow-hidden rounded-full bg-muted">
                           <div
@@ -449,8 +572,7 @@ function PlayerPage() {
                     className="flex items-center justify-between rounded-md border border-border bg-background/40 px-3 py-2 text-sm"
                   >
                     <span className="text-muted-foreground">
-                      {t.occurred_on} ·{" "}
-                      {(t.fromClub as { name: string } | null)?.name ?? "—"} →{" "}
+                      {t.occurred_on} · {(t.fromClub as { name: string } | null)?.name ?? "—"} →{" "}
                       {(t.toClub as { name: string } | null)?.name ?? "—"}
                     </span>
                     <span className="font-mono text-xs text-accent">{formatMoney(t.fee)}</span>
