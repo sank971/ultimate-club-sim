@@ -1,5 +1,5 @@
-// Logique serveur du centre d'entraînement : lecture/écriture des programmes
-// et application des effets hebdomadaires après chaque journée simulée.
+// Logique serveur du centre d'entraînement : application des effets
+// hebdomadaires après chaque journée simulée.
 
 import type { supabaseAdmin } from "@/integrations/supabase/client.server";
 import {
@@ -47,21 +47,21 @@ export interface TrainingEffectsSummary {
 }
 
 /**
- * Applique une semaine d'entraînement à tous les joueurs ayant un programme
- * (clubs gérés uniquement). Met à jour attributs, overall, valeur marchande,
- * fatigue et éventuelles blessures.
+ * Applique une semaine d'entraînement à tous les joueurs du monde ayant un
+ * programme (clubs gérés uniquement). Met à jour attributs, overall, valeur
+ * marchande, fatigue et éventuelles blessures.
  */
 export async function applyWeeklyTraining(
   admin: Admin,
   params: { worldId: string; gameDate: string; rng: RNG },
 ): Promise<TrainingEffectsSummary> {
   const { worldId, gameDate, rng } = params;
-  const empty: TrainingEffectsSummary = { improved: [], injuries: [] };
+  const summary: TrainingEffectsSummary = { improved: [], injuries: [] };
 
   const { data: rows } = await admin
     .from("player_training")
     .select("player_id, focus, intensity");
-  if (!rows?.length) return empty;
+  if (!rows?.length) return summary;
 
   const ids = rows.map((r) => r.player_id);
   const [{ data: players }, { data: hidden }, { data: attrs }] = await Promise.all([
@@ -90,14 +90,13 @@ export async function applyWeeklyTraining(
     if (!isTrainingFocus(row.focus) || !isTrainingIntensity(row.intensity)) continue;
 
     const age = ageAt(player.birth_date, gameDate);
-    const isGK = player.primary_position === "GK";
     const result = weeklyTraining(rng, {
       age,
       overall: player.overall,
       potential: hid.potential,
       professionalism: hid.professionalism,
       injuryResistance: hid.injury_resistance,
-      isGK,
+      isGK: player.primary_position === "GK",
       focus: row.focus,
       intensity: row.intensity,
     });
@@ -108,36 +107,33 @@ export async function applyWeeklyTraining(
     let newMarketValue = player.market_value;
 
     if (bumpEntries.length > 0) {
-      const merged = { ...attrRow } as unknown as GeneratedPlayerAttributes;
+      const merged: Record<string, unknown> = { ...attrRow };
+      delete merged.player_id;
       for (const [attr, inc] of bumpEntries) {
-        const key = attr as keyof GeneratedPlayerAttributes;
-        merged[key] = Math.min(99, (merged[key] ?? 0) + inc);
+        merged[attr] = Math.min(99, ((merged[attr] as number) ?? 0) + inc);
       }
-      const { player_id: _omit, ...attrUpdate } = { ...attrRow, ...merged };
-      await admin.from("player_attributes").update(attrUpdate).eq("player_id", player.id);
+      await admin.from("player_attributes").update(merged).eq("player_id", player.id);
 
-      newOverall = computeOverall(player.primary_position as PositionCode, merged);
+      newOverall = computeOverall(
+        player.primary_position as PositionCode,
+        merged as unknown as GeneratedPlayerAttributes,
+      );
       if (newOverall !== player.overall) {
         newMarketValue = computeMarketValue(newOverall, age, hid.potential);
       }
-      if (!result.injuryDays) {
-        // On ne signale la progression que si le joueur n'est pas blessé.
-        // (la blessure est déjà notifiée)
-      }
-      // eslint-disable-next-line no-unused-vars
-      void _omit;
-      improvedPush(empty, name, result.injuryDays === 0);
+      summary.improved.push(name);
     }
 
-    const newFatigue = Math.min(100, player.fatigue + result.fatigueDelta);
-    await admin
-      .from("players")
-      .update({
-        fatigue: newFatigue,
-        overall: newOverall,
-        market_value: newMarketValue,
-      })
-      .eq("id", player.id);
+    if (result.fatigueDelta > 0 || newOverall !== player.overall) {
+      await admin
+        .from("players")
+        .update({
+          fatigue: Math.min(100, player.fatigue + result.fatigueDelta),
+          overall: newOverall,
+          market_value: newMarketValue,
+        })
+        .eq("id", player.id);
+    }
 
     if (result.injuryDays > 0) {
       await admin.from("player_injuries").insert({
@@ -147,13 +143,9 @@ export async function applyWeeklyTraining(
         occurred_on: gameDate,
         return_date: addDays(gameDate, result.injuryDays),
       });
-      empty.injuries.push(name);
+      summary.injuries.push(name);
     }
   }
 
-  return empty;
-}
-
-function improvedPush(summary: TrainingEffectsSummary, name: string, ok: boolean) {
-  if (ok) summary.improved.push(name);
+  return summary;
 }
