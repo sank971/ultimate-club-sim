@@ -433,9 +433,21 @@ export async function generateIncomingOffers(
   const pendingIds = new Set((pending ?? []).map((o) => o.player_id));
   const statusByPlayer = new Map((contracts ?? []).map((c) => [c.player_id, c.squad_status]));
 
+  // Les clubs IA ne ciblent que les joueurs qu'ils peuvent réellement payer.
+  const budgetCap = Math.max(0, ...(buyers ?? []).map((b) => b.transfer_budget));
   const pool = (squad ?? [])
     .filter(
       (p) => !injuredIds.has(p.id) && !pendingIds.has(p.id) && p.overall >= 58,
+    )
+    .filter(
+      (p) =>
+        computeAskingPrice(
+          p.market_value,
+          statusByPlayer.get(p.id) ?? "rotation",
+          "balanced",
+        ) *
+          0.85 <=
+        budgetCap,
     )
     .sort((a, b) => b.overall * 2 + b.form - (a.overall * 2 + a.form))
     .slice(0, 8);
