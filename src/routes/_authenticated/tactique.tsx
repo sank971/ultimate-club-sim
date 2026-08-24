@@ -1,15 +1,11 @@
 // Page Tactique : terrain interactif, placement des titulaires et réglages.
 
 import { createFileRoute } from "@tanstack/react-router";
-import {
-  queryOptions,
-  useQueryClient,
-  useSuspenseQuery,
-} from "@tanstack/react-query";
+import { queryOptions, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
-import { Save, Wand2 } from "lucide-react";
+import { GripVertical, Save, Shield, UserRound, Users, Wand2 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
 import { getTacticsSetup, saveTacticsSetup } from "@/lib/tactics.functions";
@@ -30,8 +26,7 @@ const setupQueryOptions = queryOptions({
 });
 
 export const Route = createFileRoute("/_authenticated/tactique")({
-  loader: ({ context }) =>
-    context.queryClient.ensureQueryData(setupQueryOptions),
+  loader: ({ context }) => context.queryClient.ensureQueryData(setupQueryOptions),
   head: () => ({
     meta: [
       { title: "Tactique — MatchDay Manager" },
@@ -77,10 +72,7 @@ function TactiquePage() {
   }
   return (
     <AppShell>
-      <TacticsEditor
-        key={`${data.clubId}:${data.lineup?.updated_at ?? "new"}`}
-        data={data}
-      />
+      <TacticsEditor key={`${data.clubId}:${data.lineup?.updated_at ?? "new"}`} data={data} />
     </AppShell>
   );
 }
@@ -94,15 +86,11 @@ function TacticsEditor({
   const saveFn = useServerFn(saveTacticsSetup);
 
   const players = data.players as unknown as SquadPlayer[];
-  const playerById = useMemo(
-    () => new Map(players.map((p) => [p.id, p])),
-    [players],
-  );
+  const playerById = useMemo(() => new Map(players.map((p) => [p.id, p])), [players]);
   const injuredIds = useMemo(() => {
     const set = new Set<string>();
     for (const inj of data.injuries) {
-      if (!data.gameDate || inj.return_date >= data.gameDate)
-        set.add(inj.player_id);
+      if (!data.gameDate || inj.return_date >= data.gameDate) set.add(inj.player_id);
     }
     return set;
   }, [data.injuries, data.gameDate]);
@@ -114,11 +102,9 @@ function TacticsEditor({
         pressing: data.tactic.pressing as TacticSettings["pressing"],
         tempo: data.tactic.tempo as TacticSettings["tempo"],
         width: data.tactic.width as TacticSettings["width"],
-        defensive_line:
-          data.tactic.defensive_line as TacticSettings["defensive_line"],
+        defensive_line: data.tactic.defensive_line as TacticSettings["defensive_line"],
         build_up: data.tactic.build_up as TacticSettings["build_up"],
-        passing_style:
-          data.tactic.passing_style as TacticSettings["passing_style"],
+        passing_style: data.tactic.passing_style as TacticSettings["passing_style"],
         counter_attack: data.tactic.counter_attack,
       }
     : DEFAULT_TACTIC;
@@ -131,56 +117,93 @@ function TacticsEditor({
     const stored = data.lineup?.slots;
     if (Array.isArray(stored)) {
       for (const s of stored as unknown as LineupSlotAssignment[]) {
-        if (s.slotKey in map && playerById.has(s.playerId))
-          map[s.slotKey] = s.playerId;
+        if (s.slotKey in map && playerById.has(s.playerId)) map[s.slotKey] = s.playerId;
       }
     }
     return map;
+  });
+  const [benchIds, setBenchIds] = useState<string[]>(() => {
+    const starters = new Set(
+      Array.isArray(data.lineup?.slots)
+        ? (data.lineup.slots as unknown as LineupSlotAssignment[]).map((slot) => slot.playerId)
+        : [],
+    );
+    const storedBench = Array.isArray(data.lineup?.bench) ? (data.lineup.bench as string[]) : [];
+    const validStored = storedBench.filter((id) => playerById.has(id) && !starters.has(id));
+    if (validStored.length > 0) return validStored.slice(0, 7);
+    return players
+      .filter((player) => !starters.has(player.id))
+      .sort((a, b) => b.overall - a.overall)
+      .slice(0, 7)
+      .map((player) => player.id);
   });
   const [selectedSlot, setSelectedSlot] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
 
   const slots = FORMATIONS[tactic.formation] ?? FORMATIONS["4-4-2"]!;
-  const slotPosByKey = useMemo(
-    () => new Map(slots.map((s) => [s.key, s.pos])),
-    [slots],
-  );
+  const slotPosByKey = useMemo(() => new Map(slots.map((s) => [s.key, s.pos])), [slots]);
 
   const assignedIds = useMemo(
     () => new Set(Object.values(assign).filter((v): v is string => !!v)),
     [assign],
   );
+  const effectiveBenchIds = useMemo(
+    () => benchIds.filter((id) => !assignedIds.has(id)),
+    [benchIds, assignedIds],
+  );
 
   const secondaryOf = (p: SquadPlayer): PositionCode[] =>
-    Array.isArray(p.secondary_positions)
-      ? (p.secondary_positions as PositionCode[])
-      : [];
+    Array.isArray(p.secondary_positions) ? (p.secondary_positions as PositionCode[]) : [];
 
   const compatOf = (slotKey: string): number => {
     const pid = assign[slotKey];
     const pos = slotPosByKey.get(slotKey);
     const p = pid ? playerById.get(pid) : undefined;
     if (!p || !pos) return 0;
-    return positionCompatibility(
-      pos,
-      p.primary_position as PositionCode,
-      secondaryOf(p),
-    );
+    return positionCompatibility(pos, p.primary_position as PositionCode, secondaryOf(p));
   };
 
   /** Place un joueur sur un slot, avec échange si l'un des deux est déjà placé. */
   const placePlayer = (slotKey: string, playerId: string) => {
     setAssign((prev) => {
       const next = { ...prev };
-      const previousSlot = Object.keys(next).find(
-        (k) => next[k] === playerId,
-      );
+      const previousSlot = Object.keys(next).find((k) => next[k] === playerId);
       const displaced = next[slotKey] ?? null;
       if (previousSlot) next[previousSlot] = displaced;
       next[slotKey] = playerId;
       return next;
     });
+    setBenchIds((prev) => prev.filter((id) => id !== playerId));
+    setDirty(true);
+    setSelectedSlot(null);
+  };
+
+  const removeFromStartingEleven = (playerId: string) => {
+    setAssign((prev) =>
+      Object.fromEntries(
+        Object.entries(prev).map(([key, id]) => [key, id === playerId ? null : id]),
+      ),
+    );
+  };
+
+  const moveToBench = (playerId: string) => {
+    if (effectiveBenchIds.includes(playerId)) return;
+    if (effectiveBenchIds.length >= 7) {
+      toast.error("Le banc est complet", {
+        description: "Placez d'abord un remplaçant en réserve (7 maximum).",
+      });
+      return;
+    }
+    removeFromStartingEleven(playerId);
+    setBenchIds((prev) => [...prev, playerId]);
+    setDirty(true);
+    setSelectedSlot(null);
+  };
+
+  const moveToReserves = (playerId: string) => {
+    removeFromStartingEleven(playerId);
+    setBenchIds((prev) => prev.filter((id) => id !== playerId));
     setDirty(true);
     setSelectedSlot(null);
   };
@@ -199,8 +222,7 @@ function TacticsEditor({
       formation,
     );
     const next: AssignMap = {};
-    for (const s of FORMATIONS[formation] ?? FORMATIONS["4-4-2"]!)
-      next[s.key] = null;
+    for (const s of FORMATIONS[formation] ?? FORMATIONS["4-4-2"]!) next[s.key] = null;
     for (const a of auto.starters) next[a.slotKey] = a.playerId;
     return next;
   };
@@ -215,10 +237,7 @@ function TacticsEditor({
       for (const s of newSlots) {
         const kept = Object.entries(prev).find(
           ([key, pid]) =>
-            pid &&
-            !used.has(pid) &&
-            slotPosByKey.get(key) === s.pos &&
-            playerById.has(pid),
+            pid && !used.has(pid) && slotPosByKey.get(key) === s.pos && playerById.has(pid),
         );
         next[s.key] = kept ? kept[1] : null;
         if (kept?.[1]) used.add(kept[1]);
@@ -235,11 +254,7 @@ function TacticsEditor({
           if (used.has(p.id)) continue;
           const score =
             p.overall *
-            positionCompatibility(
-              s.pos,
-              p.primary_position as PositionCode,
-              secondaryOf(p),
-            );
+            positionCompatibility(s.pos, p.primary_position as PositionCode, secondaryOf(p));
           if (score > bestScore) {
             bestScore = score;
             best = p;
@@ -273,11 +288,7 @@ function TacticsEditor({
         compatibility: compatOf(s.key),
       });
     }
-    const bench = players
-      .filter((p) => !assignedIds.has(p.id))
-      .sort((a, b) => b.overall - a.overall)
-      .slice(0, 7)
-      .map((p) => p.id);
+    const bench = effectiveBenchIds.slice(0, 7);
 
     setSaving(true);
     try {
@@ -307,8 +318,7 @@ function TacticsEditor({
         <div>
           <h1 className="font-display text-2xl font-bold">Tactique</h1>
           <p className="text-sm text-muted-foreground">
-            {data.clubName} — cliquez sur un poste puis sur un joueur, ou
-            glissez-déposez.
+            {data.clubName} — cliquez sur un poste puis sur un joueur, ou glissez-déposez.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -380,15 +390,12 @@ function TacticsEditor({
             return (
               <button
                 key={slot.key}
-                onClick={() =>
-                  setSelectedSlot(selected ? null : slot.key)
-                }
+                onClick={() => setSelectedSlot(selected ? null : slot.key)}
                 onDragOver={(e) => e.preventDefault()}
                 onDrop={(e) => {
                   e.preventDefault();
                   const dragged = e.dataTransfer.getData("text/player-id");
-                  if (dragged && playerById.has(dragged))
-                    placePlayer(slot.key, dragged);
+                  if (dragged && playerById.has(dragged)) placePlayer(slot.key, dragged);
                 }}
                 className="group absolute -translate-x-1/2 -translate-y-1/2"
                 style={{ left: `${slot.x}%`, top: `${slot.y}%` }}
@@ -411,15 +418,11 @@ function TacticsEditor({
                 </div>
                 <div
                   className={`mt-1 max-w-20 truncate rounded px-1 text-center text-[10px] leading-tight ${
-                    p
-                      ? "bg-background/80 text-foreground"
-                      : "text-muted-foreground"
+                    p ? "bg-background/80 text-foreground" : "text-muted-foreground"
                   }`}
                 >
                   {p ? p.last_name : POSITION_LABELS[slot.pos]}
-                  {p && injuredIds.has(p.id) && (
-                    <span className="text-destructive"> ✚</span>
-                  )}
+                  {p && injuredIds.has(p.id) && <span className="text-destructive"> ✚</span>}
                 </div>
               </button>
             );
@@ -538,87 +541,161 @@ function TacticsEditor({
         </div>
       </div>
 
-      {/* Liste de l'effectif */}
+      {/* Répartition de l'effectif */}
       <div className="rounded-xl border border-border bg-card">
-        <div className="border-b border-border px-4 py-3">
-          <h2 className="font-display text-sm font-semibold uppercase tracking-wider text-muted-foreground">
-            Effectif{" "}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
+          <div>
+            <h2 className="font-display text-sm font-semibold uppercase tracking-wider text-muted-foreground">
+              Répartition de l'effectif
+            </h2>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Glissez un joueur vers le terrain, le banc ou la réserve.
+            </p>
+          </div>
+          <div className="text-xs text-muted-foreground">
             {selectedSlot && (
               <span className="text-primary">
-                — choisissez un joueur pour{" "}
-                {POSITION_LABELS[slotPosByKey.get(selectedSlot) ?? "GK"]}
+                Choisissez un joueur pour {POSITION_LABELS[slotPosByKey.get(selectedSlot) ?? "GK"]}
               </span>
             )}
-          </h2>
+          </div>
         </div>
+        <div className="grid gap-4 p-4 lg:grid-cols-3">
+          <PlayerGroup
+            title="Titulaires"
+            detail={`${assignedIds.size}/11`}
+            icon={<Shield className="size-4 text-primary" />}
+            players={players.filter((player) => assignedIds.has(player.id))}
+            empty="Déposez les joueurs sur le terrain"
+            onDrop={() => undefined}
+            {...{ selectedSlot, slotPosByKey, secondaryOf, injuredIds, placePlayer }}
+          />
+          <PlayerGroup
+            title="Remplaçants"
+            detail={`${effectiveBenchIds.length}/7`}
+            icon={<Users className="size-4 text-accent" />}
+            players={effectiveBenchIds.flatMap((id) => {
+              const player = playerById.get(id);
+              return player ? [player] : [];
+            })}
+            empty="Déposez ici jusqu'à 7 remplaçants"
+            onDrop={moveToBench}
+            {...{ selectedSlot, slotPosByKey, secondaryOf, injuredIds, placePlayer }}
+          />
+          <PlayerGroup
+            title="Réservistes"
+            detail={`${players.length - assignedIds.size - effectiveBenchIds.length}`}
+            icon={<UserRound className="size-4 text-muted-foreground" />}
+            players={players.filter(
+              (player) => !assignedIds.has(player.id) && !effectiveBenchIds.includes(player.id),
+            )}
+            empty="Aucun joueur en réserve"
+            onDrop={moveToReserves}
+            {...{ selectedSlot, slotPosByKey, secondaryOf, injuredIds, placePlayer }}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function PlayerGroup({
+  title,
+  detail,
+  icon,
+  players,
+  empty,
+  onDrop,
+  selectedSlot,
+  slotPosByKey,
+  secondaryOf,
+  injuredIds,
+  placePlayer,
+}: {
+  title: string;
+  detail: string;
+  icon: React.ReactNode;
+  players: SquadPlayer[];
+  empty: string;
+  onDrop: (playerId: string) => void;
+  selectedSlot: string | null;
+  slotPosByKey: Map<string, PositionCode>;
+  secondaryOf: (player: SquadPlayer) => PositionCode[];
+  injuredIds: Set<string>;
+  placePlayer: (slotKey: string, playerId: string) => void;
+}) {
+  const targetPos = selectedSlot ? slotPosByKey.get(selectedSlot) : undefined;
+  return (
+    <section
+      onDragOver={(event) => event.preventDefault()}
+      onDrop={(event) => {
+        event.preventDefault();
+        const playerId = event.dataTransfer.getData("text/player-id");
+        if (playerId) onDrop(playerId);
+      }}
+      className="min-h-40 overflow-hidden rounded-lg border border-border bg-background/50"
+    >
+      <header className="flex items-center gap-2 border-b border-border bg-secondary/30 px-3 py-2">
+        {icon}
+        <h3 className="flex-1 text-sm font-semibold">{title}</h3>
+        <span className="rounded-full bg-background px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
+          {detail}
+        </span>
+      </header>
+      {players.length === 0 ? (
+        <p className="p-6 text-center text-xs text-muted-foreground">{empty}</p>
+      ) : (
         <ul className="divide-y divide-border">
-          {players.map((p) => {
-            const assigned = assignedIds.has(p.id);
-            const injured = injuredIds.has(p.id);
-            const targetPos = selectedSlot
-              ? slotPosByKey.get(selectedSlot)
-              : undefined;
-            const compat = targetPos
+          {players.map((player) => {
+            const compatibility = targetPos
               ? positionCompatibility(
                   targetPos,
-                  p.primary_position as PositionCode,
-                  secondaryOf(p),
+                  player.primary_position as PositionCode,
+                  secondaryOf(player),
                 )
               : null;
             return (
-              <li key={p.id}>
+              <li key={player.id}>
                 <button
                   draggable
-                  onDragStart={(e) =>
-                    e.dataTransfer.setData("text/player-id", p.id)
-                  }
-                  onClick={() => {
-                    if (selectedSlot) placePlayer(selectedSlot, p.id);
+                  onDragStart={(event) => {
+                    event.dataTransfer.effectAllowed = "move";
+                    event.dataTransfer.setData("text/player-id", player.id);
                   }}
-                  disabled={!selectedSlot}
-                  className={`flex w-full items-center gap-3 px-4 py-2 text-left transition-colors ${
-                    selectedSlot
-                      ? "cursor-pointer hover:bg-secondary/60"
-                      : "cursor-grab"
-                  } ${assigned ? "opacity-60" : ""}`}
+                  onClick={() => {
+                    if (selectedSlot) placePlayer(selectedSlot, player.id);
+                  }}
+                  className="flex w-full cursor-grab items-center gap-2 px-3 py-2 text-left transition-colors hover:bg-secondary/60 active:cursor-grabbing"
                 >
-                  <span className="w-8 font-mono text-xs font-semibold text-accent">
-                    {p.primary_position}
+                  <GripVertical className="size-4 shrink-0 text-muted-foreground/60" />
+                  <span className="w-7 font-mono text-[11px] font-semibold text-accent">
+                    {player.primary_position}
                   </span>
-                  <span className="flex-1 truncate text-sm">
-                    {p.first_name} {p.last_name}
-                    {injured && (
-                      <span className="ml-2 text-xs text-destructive">
-                        ✚ blessé
-                      </span>
+                  <span className="min-w-0 flex-1 truncate text-sm">
+                    {player.first_name} {player.last_name}
+                    {injuredIds.has(player.id) && (
+                      <span className="ml-1 text-xs text-destructive">✚</span>
                     )}
                   </span>
-                  {compat !== null && (
+                  {compatibility !== null && (
                     <span
-                      className={`w-10 text-right font-mono text-xs ${
-                        compat >= 0.9
-                          ? "text-accent"
-                          : compat >= 0.7
-                            ? "text-muted-foreground"
-                            : "text-destructive"
-                      }`}
+                      className={
+                        compatibility < 0.7
+                          ? "text-xs text-destructive"
+                          : "text-xs text-muted-foreground"
+                      }
                     >
-                      {Math.round(compat * 100)}%
+                      {Math.round(compatibility * 100)}%
                     </span>
                   )}
-                  <span className="w-14 text-right text-xs text-muted-foreground">
-                    {p.condition}% fi.
-                  </span>
-                  <span className="w-8 text-right font-display text-sm font-bold">
-                    {p.overall}
-                  </span>
+                  <span className="font-display text-sm font-bold">{player.overall}</span>
                 </button>
               </li>
             );
           })}
         </ul>
-      </div>
-    </div>
+      )}
+    </section>
   );
 }
 
