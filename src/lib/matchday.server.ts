@@ -76,12 +76,8 @@ function buildEngineTeam(
   slotsJson: Json | null,
   squad: SquadEntry[],
 ): EngineTeam {
-  let slots: LineupSlotAssignment[] | null = null;
-  if (Array.isArray(slotsJson) && slotsJson.length === 11) {
-    slots = slotsJson as unknown as LineupSlotAssignment[];
-  }
-  if (!slots) {
-    slots = buildAutoLineup(
+  const autoSlots = (): LineupSlotAssignment[] =>
+    buildAutoLineup(
       squad.map((s) => ({
         playerId: s.row.id,
         primary: s.row.primary_position as PositionCode,
@@ -92,24 +88,38 @@ function buildEngineTeam(
       })),
       tactic.formation,
     ).starters;
+
+  let slots: LineupSlotAssignment[] | null = null;
+  if (Array.isArray(slotsJson) && slotsJson.length === 11) {
+    slots = slotsJson as unknown as LineupSlotAssignment[];
   }
 
   const byId = new Map(squad.map((s) => [s.row.id, s]));
-  const players: EnginePlayer[] = [];
-  for (const slot of slots) {
-    const entry = byId.get(slot.playerId);
-    if (!entry) continue;
-    players.push({
-      playerId: entry.row.id,
-      name: `${entry.row.first_name} ${entry.row.last_name}`,
-      slot: slot.slotPos,
-      primary: entry.row.primary_position as PositionCode,
-      secondary: (entry.row.secondary_positions ?? []) as PositionCode[],
-      overall: entry.row.overall,
-      condition: entry.row.condition,
-      form: entry.row.form,
-      attrs: entry.attrs,
-    });
+  const resolve = (list: LineupSlotAssignment[]): EnginePlayer[] => {
+    const players: EnginePlayer[] = [];
+    for (const slot of list) {
+      const entry = byId.get(slot.playerId);
+      if (!entry) continue;
+      players.push({
+        playerId: entry.row.id,
+        name: `${entry.row.first_name} ${entry.row.last_name}`,
+        slot: slot.slotPos,
+        primary: entry.row.primary_position as PositionCode,
+        secondary: (entry.row.secondary_positions ?? []) as PositionCode[],
+        overall: entry.row.overall,
+        condition: entry.row.condition,
+        form: entry.row.form,
+        attrs: entry.attrs,
+      });
+    }
+    return players;
+  };
+
+  // Si la composition stockée est périmée (joueur vendu ou blessé), on retombe
+  // sur la composition automatique.
+  let players = slots ? resolve(slots) : [];
+  if (players.length < 11) {
+    players = resolve(autoSlots());
   }
   return { clubId, tactic, players, home };
 }

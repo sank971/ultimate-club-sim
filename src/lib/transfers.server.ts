@@ -68,6 +68,10 @@ async function executeTransfer(
     .eq("id", player.id);
   if (moveErr) throw new Error(`Transfert: ${moveErr.message}`);
 
+  // La composition du vendeur référence peut-être le joueur parti : on la
+  // réinitialise (le moteur reconstruira un onze automatique).
+  await admin.from("lineups").delete().eq("club_id", sellerClub.id);
+
   await admin.from("player_contracts").delete().eq("player_id", player.id);
   const newWage = Math.max(500, Math.round((previousWage * 1.1) / 100) * 100);
   const { error: contractErr } = await admin.from("player_contracts").insert({
