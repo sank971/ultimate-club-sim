@@ -1,0 +1,28 @@
+// Helpers d'affichage partagés (montants, âges, libellés).
+
+export const formatMoney = (v: number) =>
+  new Intl.NumberFormat("fr-FR", {
+    style: "currency",
+    currency: "EUR",
+    maximumFractionDigits: 0,
+    notation: "compact",
+  }).format(v);
+
+export function ageAt(birthDate: string, refDate: string): number {
+  const birth = new Date(`${birthDate}T00:00:00Z`).getTime();
+  const ref = new Date(`${refDate}T00:00:00Z`).getTime();
+  return Math.floor((ref - birth) / (365.25 * 24 * 3600 * 1000));
+}
+
+export const SQUAD_STATUS_LABELS: Record<string, string> = {
+  starter: "Titulaire",
+  rotation: "Rotation",
+  reserve: "Réserve",
+};
+
+export const OFFER_STATUS_LABELS: Record<string, string> = {
+  pending: "En attente",
+  accepted: "Acceptée",
+  rejected: "Refusée",
+  countered: "Contre-offre",
+};

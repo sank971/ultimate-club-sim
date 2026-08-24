@@ -17,6 +17,8 @@ import { Route as AuthenticatedEffectifRouteImport } from './routes/_authenticat
 import { Route as AuthenticatedMatchsRouteImport } from './routes/_authenticated/matchs'
 import { Route as AuthenticatedOnboardingRouteImport } from './routes/_authenticated/onboarding'
 import { Route as AuthenticatedTactiqueRouteImport } from './routes/_authenticated/tactique'
+import { Route as AuthenticatedTransfertsRouteImport } from './routes/_authenticated/transferts'
+import { Route as AuthenticatedJoueurPlayerIdRouteImport } from './routes/_authenticated/joueur.$playerId'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -57,6 +59,17 @@ const AuthenticatedTactiqueRoute = AuthenticatedTactiqueRouteImport.update({
   path: '/tactique',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedTransfertsRoute = AuthenticatedTransfertsRouteImport.update({
+  id: '/transferts',
+  path: '/transferts',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
+const AuthenticatedJoueurPlayerIdRoute =
+  AuthenticatedJoueurPlayerIdRouteImport.update({
+    id: '/joueur/$playerId',
+    path: '/joueur/$playerId',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -66,6 +79,8 @@ export interface FileRoutesByFullPath {
   '/matchs': typeof AuthenticatedMatchsRoute
   '/onboarding': typeof AuthenticatedOnboardingRoute
   '/tactique': typeof AuthenticatedTactiqueRoute
+  '/transferts': typeof AuthenticatedTransfertsRoute
+  '/joueur/$playerId': typeof AuthenticatedJoueurPlayerIdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -75,6 +90,8 @@ export interface FileRoutesByTo {
   '/matchs': typeof AuthenticatedMatchsRoute
   '/onboarding': typeof AuthenticatedOnboardingRoute
   '/tactique': typeof AuthenticatedTactiqueRoute
+  '/transferts': typeof AuthenticatedTransfertsRoute
+  '/joueur/$playerId': typeof AuthenticatedJoueurPlayerIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -86,6 +103,8 @@ export interface FileRoutesById {
   '/_authenticated/matchs': typeof AuthenticatedMatchsRoute
   '/_authenticated/onboarding': typeof AuthenticatedOnboardingRoute
   '/_authenticated/tactique': typeof AuthenticatedTactiqueRoute
+  '/_authenticated/transferts': typeof AuthenticatedTransfertsRoute
+  '/_authenticated/joueur/$playerId': typeof AuthenticatedJoueurPlayerIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -97,6 +116,8 @@ export interface FileRouteTypes {
     | '/matchs'
     | '/onboarding'
     | '/tactique'
+    | '/transferts'
+    | '/joueur/$playerId'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -106,6 +127,8 @@ export interface FileRouteTypes {
     | '/matchs'
     | '/onboarding'
     | '/tactique'
+    | '/transferts'
+    | '/joueur/$playerId'
   id:
     | '__root__'
     | '/'
@@ -116,6 +139,8 @@ export interface FileRouteTypes {
     | '/_authenticated/matchs'
     | '/_authenticated/onboarding'
     | '/_authenticated/tactique'
+    | '/_authenticated/transferts'
+    | '/_authenticated/joueur/$playerId'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -182,6 +207,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedTactiqueRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/transferts': {
+      id: '/_authenticated/transferts'
+      path: '/transferts'
+      fullPath: '/transferts'
+      preLoaderRoute: typeof AuthenticatedTransfertsRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/joueur/$playerId': {
+      id: '/_authenticated/joueur/$playerId'
+      path: '/joueur/$playerId'
+      fullPath: '/joueur/$playerId'
+      preLoaderRoute: typeof AuthenticatedJoueurPlayerIdRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
   }
 }
 
@@ -191,6 +230,8 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedMatchsRoute: typeof AuthenticatedMatchsRoute
   AuthenticatedOnboardingRoute: typeof AuthenticatedOnboardingRoute
   AuthenticatedTactiqueRoute: typeof AuthenticatedTactiqueRoute
+  AuthenticatedTransfertsRoute: typeof AuthenticatedTransfertsRoute
+  AuthenticatedJoueurPlayerIdRoute: typeof AuthenticatedJoueurPlayerIdRoute
 }
 
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
@@ -199,6 +240,8 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedMatchsRoute: AuthenticatedMatchsRoute,
   AuthenticatedOnboardingRoute: AuthenticatedOnboardingRoute,
   AuthenticatedTactiqueRoute: AuthenticatedTactiqueRoute,
+  AuthenticatedTransfertsRoute: AuthenticatedTransfertsRoute,
+  AuthenticatedJoueurPlayerIdRoute: AuthenticatedJoueurPlayerIdRoute,
 }
 
 const AuthenticatedRouteRouteWithChildren =
