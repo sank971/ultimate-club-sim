@@ -1,8 +1,16 @@
-// Fonctions serveur : simulation de journée et lectures de championnat.
+// Fonctions serveur : simulation de journée et lectures de championnat,
+// coupe nationale et coupe continentale.
 
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { simulateNextMatchday } from "./matchday.server";
+import {
+  computeGroupStandings,
+  CONTINENTAL_ROUND_LABELS,
+  CONTINENTAL_NAME,
+} from "./continental.server";
+
+const GROUP_NAMES = ["A", "B"];
 
 export const playMatchday = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -147,6 +155,96 @@ export const getMatchDetail = createServerFn({ method: "GET" })
       .eq("match_id", data.matchId);
 
     return { match, events: events ?? [], playerStats: playerStats ?? [] };
+  });
+
+export const getContinentalOverview = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    const { data: club } = await context.supabase
+      .from("clubs")
+      .select("id, world_id")
+      .eq("manager_id", context.userId)
+      .maybeSingle();
+    if (!club) return null;
+
+    const { data: seasonRows } = await context.supabase
+      .from("seasons")
+      .select("id, label, status, competition:competitions!inner(type)")
+      .eq("world_id", club.world_id)
+      .eq("competition.type", "continental")
+      .order("started_on", { ascending: false })
+      .limit(1);
+    const season = seasonRows?.[0];
+    if (!season) {
+      return { name: CONTINENTAL_NAME, exists: false as const, clubId: club.id };
+    }
+
+    const [{ data: matches }, { data: groups }] = await Promise.all([
+      context.supabase
+        .from("matches")
+        .select(
+          "id, matchday, scheduled_date, status, home_score, away_score, home_xg, away_xg, stats, home_club_id, away_club_id, home:clubs!matches_home_club_id_fkey(name, short_name, primary_color), away:clubs!matches_away_club_id_fkey(name, short_name, primary_color)",
+        )
+        .eq("season_id", season.id)
+        .order("matchday", { ascending: true })
+        .order("id", { ascending: true }),
+      context.supabase
+        .from("season_groups")
+        .select("group_label, club:clubs(id, name, short_name, primary_color)")
+        .eq("season_id", season.id),
+    ]);
+
+    const allMatches = matches ?? [];
+    const played = allMatches.filter((m) => m.status === "played");
+    const maxPlayedRound = played.reduce((acc, m) => Math.max(acc, m.matchday), 0);
+
+    const groupTables = GROUP_NAMES.map((g) => {
+      const clubs = (groups ?? [])
+        .filter((gr) => gr.group_label === g)
+        .map((gr) => gr.club)
+        .filter((c): c is NonNullable<typeof c> => !!c);
+      return {
+        groupName: g,
+        clubs,
+        table: computeGroupStandings(
+          clubs.map((c) => c.id),
+          allMatches.filter((m) => m.matchday <= 3),
+        ),
+      };
+    });
+
+    const knockout = allMatches.filter((m) => m.matchday >= 4);
+
+    let winnerId: string | null = null;
+    const finalMatch = knockout.find((m) => m.matchday === 5 && m.status === "played");
+    if (finalMatch) {
+      const pens = (
+        finalMatch.stats as { _penalties?: { home: number; away: number } } | null
+      )?._penalties;
+      winnerId =
+        finalMatch.home_score === finalMatch.away_score && pens
+          ? pens.home > pens.away
+            ? finalMatch.home_club_id
+            : finalMatch.away_club_id
+          : (finalMatch.home_score ?? 0) > (finalMatch.away_score ?? 0)
+            ? finalMatch.home_club_id
+            : finalMatch.away_club_id;
+    }
+
+    return {
+      name: CONTINENTAL_NAME,
+      exists: true as const,
+      clubId: club.id,
+      season: { id: season.id, label: season.label, status: season.status },
+      roundLabels: CONTINENTAL_ROUND_LABELS,
+      groupTables,
+      knockout,
+      matches: allMatches,
+      winnerId,
+      qualifiedIds: (groups ?? []).map((g) => g.club?.id).filter(Boolean) as string[],
+      userQualified: (groups ?? []).some((g) => g.club?.id === club.id),
+      maxPlayedRound,
+    };
   });
 
 export const getSquad = createServerFn({ method: "GET" })

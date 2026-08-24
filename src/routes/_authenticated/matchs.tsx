@@ -2,8 +2,13 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { ChevronDown, ChevronLeft, ChevronRight, Trophy } from "lucide-react";
-import { getSeasonOverview, getCupOverview, getMatchDetail } from "@/lib/matchday.functions";
+import { ChevronDown, ChevronLeft, ChevronRight, Globe2, Trophy } from "lucide-react";
+import {
+  getSeasonOverview,
+  getCupOverview,
+  getContinentalOverview,
+  getMatchDetail,
+} from "@/lib/matchday.functions";
 import { AppShell } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
 
@@ -35,7 +40,7 @@ const EVENT_ICONS: Record<string, string> = {
 };
 
 function MatchesPage() {
-  const [tab, setTab] = useState<"league" | "cup">("league");
+  const [tab, setTab] = useState<"league" | "cup" | "continental">("league");
 
   return (
     <AppShell>
@@ -55,8 +60,22 @@ function MatchesPage() {
           <Trophy className="size-4" />
           Coupe de Francie
         </Button>
+        <Button
+          variant={tab === "continental" ? "default" : "outline"}
+          size="sm"
+          onClick={() => setTab("continental")}
+        >
+          <Globe2 className="size-4" />
+          Ligue Continentale
+        </Button>
       </div>
-      {tab === "league" ? <LeagueView /> : <CupView />}
+      {tab === "league" ? (
+        <LeagueView />
+      ) : tab === "cup" ? (
+        <CupView />
+      ) : (
+        <ContinentalView />
+      )}
     </AppShell>
   );
 }
@@ -119,6 +138,152 @@ function LeagueView() {
           />
         ))}
       </div>
+    </>
+  );
+}
+
+type ContinentalOverview = NonNullable<
+  Awaited<ReturnType<typeof getContinentalOverview>>
+>;
+type ContinentalMatchRow = Extract<ContinentalOverview, { exists: true }>["matches"][number];
+
+function ContinentalView() {
+  const fetchContinental = useServerFn(getContinentalOverview);
+  const { data, isLoading } = useQuery({
+    queryKey: ["continental-overview"],
+    queryFn: () => fetchContinental(),
+  });
+  const [openMatchId, setOpenMatchId] = useState<string | null>(null);
+
+  if (isLoading) {
+    return (
+      <p className="animate-pulse text-muted-foreground">
+        Chargement de la Ligue Continentale…
+      </p>
+    );
+  }
+  if (!data || !data.exists) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        La Ligue Continentale démarre à la journée 3 du championnat. Les 8 meilleurs
+        clubs de la saison précédente sont qualifiés.
+      </p>
+    );
+  }
+
+  const winnerClub = data.winnerId
+    ? (() => {
+        const final = data.matches.find(
+          (m) => m.matchday === 5 && m.status === "played",
+        );
+        const side = final
+          ? final.home_club_id === data.winnerId
+            ? final.home
+            : final.away
+          : null;
+        return (side as { name: string } | null)?.name ?? null;
+      })()
+    : null;
+
+  const knockoutRounds = [...new Set(data.knockout.map((m) => m.matchday))].sort(
+    (a, b) => a - b,
+  );
+
+  return (
+    <>
+      <div className="mb-6 animate-in-up">
+        <h1 className="font-display text-2xl font-semibold">{data.name}</h1>
+        <p className="text-sm text-muted-foreground">
+          {data.season.label}
+          {data.userQualified
+            ? " · Votre club est qualifié"
+            : " · Votre club n'est pas qualifié"}
+        </p>
+      </div>
+
+      {winnerClub && (
+        <div className="mb-6 rounded-lg border border-warning/50 bg-warning/10 px-4 py-3 animate-in-up">
+          <p className="flex items-center gap-2 font-display font-semibold text-warning">
+            <Trophy className="size-4" />
+            {winnerClub} remporte la {data.name} !
+          </p>
+        </div>
+      )}
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        {data.groupTables.map((group) => (
+          <div
+            key={group.groupName}
+            className="overflow-hidden rounded-lg border border-border bg-card/70 animate-in-up"
+          >
+            <h2 className="border-b border-border px-4 py-2 font-display text-sm font-semibold uppercase tracking-wider text-accent">
+              Groupe {group.groupName}
+            </h2>
+            <table className="w-full text-sm">
+              <tbody>
+                {group.table.map((row, i) => {
+                  const c = group.clubs.find((cl) => cl.id === row.clubId);
+                  const isMe = row.clubId === data.clubId;
+                  const qualified = i < 2;
+                  return (
+                    <tr
+                      key={row.clubId}
+                      className={isMe ? "bg-primary/10 font-semibold" : undefined}
+                    >
+                      <td
+                        className={`py-1.5 pl-4 font-mono text-xs ${
+                          qualified ? "text-accent" : "text-muted-foreground"
+                        }`}
+                      >
+                        {i + 1}
+                      </td>
+                      <td className="py-1.5">{c?.short_name ?? "—"}</td>
+                      <td className="py-1.5 text-center font-mono text-xs text-muted-foreground">
+                        {row.played}
+                      </td>
+                      <td className="py-1.5 text-center font-mono text-xs text-muted-foreground">
+                        {row.goalsFor}:{row.goalsAgainst}
+                      </td>
+                      <td className="py-1.5 pr-4 text-right font-mono font-semibold">
+                        {row.points}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ))}
+      </div>
+
+      {knockoutRounds.length > 0 && (
+        <div className="mt-6">
+          {knockoutRounds.map((round) => (
+            <div key={round} className="mb-6">
+              <h2 className="mb-2 font-display text-sm font-semibold uppercase tracking-wider text-accent">
+                {data.roundLabels[round] ?? `Tour ${round}`}
+              </h2>
+              <div className="space-y-2">
+                {data.knockout
+                  .filter((m) => m.matchday === round)
+                  .map((m) => (
+                    <CupMatchCard
+                      key={m.id}
+                      match={m as unknown as CupMatchRow}
+                      highlight={
+                        m.home_club_id === data.clubId || m.away_club_id === data.clubId
+                      }
+                      open={openMatchId === m.id}
+                      onToggle={() =>
+                        setOpenMatchId(openMatchId === m.id ? null : m.id)
+                      }
+                    />
+                  ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
     </>
   );
 }
