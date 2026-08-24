@@ -1,0 +1,657 @@
+// Page Tactique : terrain interactif, placement des titulaires et réglages.
+
+import { createFileRoute } from "@tanstack/react-router";
+import {
+  queryOptions,
+  useQueryClient,
+  useSuspenseQuery,
+} from "@tanstack/react-query";
+import { useServerFn } from "@tanstack/react-start";
+import { useMemo, useState } from "react";
+import { toast } from "sonner";
+import { Save, Wand2 } from "lucide-react";
+import { AppShell } from "@/components/AppShell";
+import { Button } from "@/components/ui/button";
+import { getTacticsSetup, saveTacticsSetup } from "@/lib/tactics.functions";
+import {
+  FORMATIONS,
+  FORMATION_NAMES,
+  POSITION_LABELS,
+  positionCompatibility,
+  DEFAULT_TACTIC,
+  type PositionCode,
+  type TacticSettings,
+} from "@/engine/positions";
+import { buildAutoLineup, type LineupSlotAssignment } from "@/engine/lineup";
+
+const setupQueryOptions = queryOptions({
+  queryKey: ["tactics-setup"],
+  queryFn: () => getTacticsSetup(),
+});
+
+export const Route = createFileRoute("/_authenticated/tactique")({
+  loader: ({ context }) =>
+    context.queryClient.ensureQueryData(setupQueryOptions),
+  head: () => ({
+    meta: [
+      { title: "Tactique — MatchDay Manager" },
+      {
+        name: "description",
+        content:
+          "Composez votre onze titulaire sur le terrain interactif et réglez mentalité, pressing et style de jeu.",
+      },
+      { property: "og:title", content: "Tactique — MatchDay Manager" },
+      {
+        property: "og:description",
+        content:
+          "Composez votre onze titulaire sur le terrain interactif et réglez mentalité, pressing et style de jeu.",
+      },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
+    ],
+  }),
+  component: TactiquePage,
+});
+
+interface SquadPlayer {
+  id: string;
+  first_name: string;
+  last_name: string;
+  age: number;
+  primary_position: string;
+  secondary_positions: unknown;
+  overall: number;
+  condition: number;
+  form: number;
+}
+
+type AssignMap = Record<string, string | null>;
+
+function TactiquePage() {
+  const { data } = useSuspenseQuery(setupQueryOptions);
+  if (!data) {
+    return (
+      <AppShell>
+        <p className="text-muted-foreground">Aucun club géré.</p>
+      </AppShell>
+    );
+  }
+  return (
+    <AppShell>
+      <TacticsEditor
+        key={`${data.clubId}:${data.lineup?.updated_at ?? "new"}`}
+        data={data}
+      />
+    </AppShell>
+  );
+}
+
+function TacticsEditor({
+  data,
+}: {
+  data: NonNullable<Awaited<ReturnType<typeof getTacticsSetup>>>;
+}) {
+  const queryClient = useQueryClient();
+  const saveFn = useServerFn(saveTacticsSetup);
+
+  const players = data.players as unknown as SquadPlayer[];
+  const playerById = useMemo(
+    () => new Map(players.map((p) => [p.id, p])),
+    [players],
+  );
+  const injuredIds = useMemo(() => {
+    const set = new Set<string>();
+    for (const inj of data.injuries) {
+      if (!data.gameDate || inj.return_date >= data.gameDate)
+        set.add(inj.player_id);
+    }
+    return set;
+  }, [data.injuries, data.gameDate]);
+
+  const initialTactic: TacticSettings = data.tactic
+    ? {
+        formation: data.tactic.formation,
+        mentality: data.tactic.mentality as TacticSettings["mentality"],
+        pressing: data.tactic.pressing as TacticSettings["pressing"],
+        tempo: data.tactic.tempo as TacticSettings["tempo"],
+        width: data.tactic.width as TacticSettings["width"],
+        defensive_line:
+          data.tactic.defensive_line as TacticSettings["defensive_line"],
+        build_up: data.tactic.build_up as TacticSettings["build_up"],
+        passing_style:
+          data.tactic.passing_style as TacticSettings["passing_style"],
+        counter_attack: data.tactic.counter_attack,
+      }
+    : DEFAULT_TACTIC;
+
+  const [tactic, setTactic] = useState<TacticSettings>(initialTactic);
+  const [assign, setAssign] = useState<AssignMap>(() => {
+    const slots = FORMATIONS[initialTactic.formation] ?? FORMATIONS["4-4-2"]!;
+    const map: AssignMap = {};
+    for (const s of slots) map[s.key] = null;
+    const stored = data.lineup?.slots;
+    if (Array.isArray(stored)) {
+      for (const s of stored as unknown as LineupSlotAssignment[]) {
+        if (s.slotKey in map && playerById.has(s.playerId))
+          map[s.slotKey] = s.playerId;
+      }
+    }
+    return map;
+  });
+  const [selectedSlot, setSelectedSlot] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [dirty, setDirty] = useState(false);
+
+  const slots = FORMATIONS[tactic.formation] ?? FORMATIONS["4-4-2"]!;
+  const slotPosByKey = useMemo(
+    () => new Map(slots.map((s) => [s.key, s.pos])),
+    [slots],
+  );
+
+  const assignedIds = useMemo(
+    () => new Set(Object.values(assign).filter((v): v is string => !!v)),
+    [assign],
+  );
+
+  const secondaryOf = (p: SquadPlayer): PositionCode[] =>
+    Array.isArray(p.secondary_positions)
+      ? (p.secondary_positions as PositionCode[])
+      : [];
+
+  const compatOf = (slotKey: string): number => {
+    const pid = assign[slotKey];
+    const pos = slotPosByKey.get(slotKey);
+    const p = pid ? playerById.get(pid) : undefined;
+    if (!p || !pos) return 0;
+    return positionCompatibility(
+      pos,
+      p.primary_position as PositionCode,
+      secondaryOf(p),
+    );
+  };
+
+  /** Place un joueur sur un slot, avec échange si l'un des deux est déjà placé. */
+  const placePlayer = (slotKey: string, playerId: string) => {
+    setAssign((prev) => {
+      const next = { ...prev };
+      const previousSlot = Object.keys(next).find(
+        (k) => next[k] === playerId,
+      );
+      const displaced = next[slotKey] ?? null;
+      if (previousSlot) next[previousSlot] = displaced;
+      next[slotKey] = playerId;
+      return next;
+    });
+    setDirty(true);
+    setSelectedSlot(null);
+  };
+
+  const autoPick = (formation: string) => {
+    const auto = buildAutoLineup(
+      players.map((p) => ({
+        playerId: p.id,
+        primary: p.primary_position as PositionCode,
+        secondary: secondaryOf(p),
+        overall: p.overall,
+        condition: p.condition,
+        form: p.form,
+        injured: injuredIds.has(p.id),
+      })),
+      formation,
+    );
+    const next: AssignMap = {};
+    for (const s of FORMATIONS[formation] ?? FORMATIONS["4-4-2"]!)
+      next[s.key] = null;
+    for (const a of auto.starters) next[a.slotKey] = a.playerId;
+    return next;
+  };
+
+  const changeFormation = (formation: string) => {
+    setTactic((t) => ({ ...t, formation }));
+    // Préserve les joueurs dont le poste existe encore, complète le reste.
+    setAssign((prev) => {
+      const newSlots = FORMATIONS[formation] ?? FORMATIONS["4-4-2"]!;
+      const next: AssignMap = {};
+      const used = new Set<string>();
+      for (const s of newSlots) {
+        const kept = Object.entries(prev).find(
+          ([key, pid]) =>
+            pid &&
+            !used.has(pid) &&
+            slotPosByKey.get(key) === s.pos &&
+            playerById.has(pid),
+        );
+        next[s.key] = kept ? kept[1] : null;
+        if (kept?.[1]) used.add(kept[1]);
+      }
+      // Complète les slots vides avec les meilleurs joueurs restants.
+      const remaining = players
+        .filter((p) => !used.has(p.id) && !injuredIds.has(p.id))
+        .sort((a, b) => b.overall - a.overall);
+      for (const s of newSlots) {
+        if (next[s.key]) continue;
+        let best: SquadPlayer | null = null;
+        let bestScore = -1;
+        for (const p of remaining) {
+          if (used.has(p.id)) continue;
+          const score =
+            p.overall *
+            positionCompatibility(
+              s.pos,
+              p.primary_position as PositionCode,
+              secondaryOf(p),
+            );
+          if (score > bestScore) {
+            bestScore = score;
+            best = p;
+          }
+        }
+        if (best) {
+          next[s.key] = best.id;
+          used.add(best.id);
+        }
+      }
+      return next;
+    });
+    setDirty(true);
+    setSelectedSlot(null);
+  };
+
+  const onSave = async () => {
+    const slotsPayload: LineupSlotAssignment[] = [];
+    for (const s of slots) {
+      const pid = assign[s.key];
+      if (!pid) {
+        toast.error("Il manque des titulaires", {
+          description: "Chaque poste du terrain doit être occupé.",
+        });
+        return;
+      }
+      slotsPayload.push({
+        slotKey: s.key,
+        slotPos: s.pos,
+        playerId: pid,
+        compatibility: compatOf(s.key),
+      });
+    }
+    const bench = players
+      .filter((p) => !assignedIds.has(p.id))
+      .sort((a, b) => b.overall - a.overall)
+      .slice(0, 7)
+      .map((p) => p.id);
+
+    setSaving(true);
+    try {
+      await saveFn({ data: { tactic, slots: slotsPayload, bench } });
+      toast.success("Tactique enregistrée", {
+        description: "Elle sera utilisée lors de la prochaine journée.",
+      });
+      setDirty(false);
+      await queryClient.invalidateQueries({ queryKey: ["tactics-setup"] });
+    } catch (e) {
+      toast.error("Échec de l'enregistrement", {
+        description: e instanceof Error ? e.message : "Erreur inconnue",
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const lowCompatCount = slots.filter((s) => {
+    const c = compatOf(s.key);
+    return assign[s.key] && c < 0.7;
+  }).length;
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="font-display text-2xl font-bold">Tactique</h1>
+          <p className="text-sm text-muted-foreground">
+            {data.clubName} — cliquez sur un poste puis sur un joueur, ou
+            glissez-déposez.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setAssign(autoPick(tactic.formation));
+              setDirty(true);
+            }}
+          >
+            <Wand2 className="size-4" />
+            Auto
+          </Button>
+          <Button size="sm" onClick={onSave} disabled={saving || !dirty}>
+            <Save className="size-4" />
+            {saving ? "Enregistrement…" : "Enregistrer"}
+          </Button>
+        </div>
+      </div>
+
+      {/* Sélecteur de formation */}
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+          Formation
+        </span>
+        {FORMATION_NAMES.map((f) => (
+          <button
+            key={f}
+            onClick={() => changeFormation(f)}
+            className={`rounded-md border px-3 py-1.5 font-mono text-sm transition-colors ${
+              f === tactic.formation
+                ? "border-primary bg-primary/15 text-primary"
+                : "border-border bg-card text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            {f}
+          </button>
+        ))}
+        {lowCompatCount > 0 && (
+          <span className="ml-auto text-xs text-destructive">
+            {lowCompatCount} joueur{lowCompatCount > 1 ? "s" : ""} hors poste
+          </span>
+        )}
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-[1.4fr_1fr]">
+        {/* Terrain */}
+        <div className="relative aspect-[100/64] w-full overflow-hidden rounded-xl border border-border bg-[radial-gradient(ellipse_at_center,hsl(var(--accent)/0.06),transparent_70%)] bg-card">
+          {/* Lignes du terrain */}
+          <div className="pointer-events-none absolute inset-3 rounded-sm border border-accent/20" />
+          <div className="pointer-events-none absolute left-1/2 top-3 bottom-3 w-px bg-accent/20" />
+          <div className="pointer-events-none absolute left-1/2 top-1/2 size-20 -translate-x-1/2 -translate-y-1/2 rounded-full border border-accent/20" />
+          <div className="pointer-events-none absolute left-3 top-1/2 h-2/5 w-[10%] -translate-y-1/2 border border-l-0 border-accent/20" />
+          <div className="pointer-events-none absolute right-3 top-1/2 h-2/5 w-[10%] -translate-y-1/2 border border-r-0 border-accent/20" />
+
+          {slots.map((slot) => {
+            const pid = assign[slot.key];
+            const p = pid ? playerById.get(pid) : undefined;
+            const compat = pid ? compatOf(slot.key) : 0;
+            const selected = selectedSlot === slot.key;
+            const ring = !pid
+              ? "border-dashed border-muted-foreground/40"
+              : compat >= 0.9
+                ? "border-accent"
+                : compat >= 0.7
+                  ? "border-muted-foreground"
+                  : "border-destructive";
+            return (
+              <button
+                key={slot.key}
+                onClick={() =>
+                  setSelectedSlot(selected ? null : slot.key)
+                }
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  const dragged = e.dataTransfer.getData("text/player-id");
+                  if (dragged && playerById.has(dragged))
+                    placePlayer(slot.key, dragged);
+                }}
+                className="group absolute -translate-x-1/2 -translate-y-1/2"
+                style={{ left: `${slot.x}%`, top: `${slot.y}%` }}
+              >
+                <div
+                  draggable={!!p}
+                  onDragStart={(e) => {
+                    if (pid) e.dataTransfer.setData("text/player-id", pid);
+                  }}
+                  className={`flex size-12 flex-col items-center justify-center rounded-full border-2 bg-background/90 shadow-lg transition-transform group-hover:scale-105 ${ring} ${
+                    selected ? "scale-110 shadow-primary/40" : ""
+                  }`}
+                >
+                  <span className="text-[9px] font-semibold uppercase leading-none text-muted-foreground">
+                    {slot.pos}
+                  </span>
+                  <span className="font-display text-sm font-bold leading-tight">
+                    {p ? p.overall : "—"}
+                  </span>
+                </div>
+                <div
+                  className={`mt-1 max-w-20 truncate rounded px-1 text-center text-[10px] leading-tight ${
+                    p
+                      ? "bg-background/80 text-foreground"
+                      : "text-muted-foreground"
+                  }`}
+                >
+                  {p ? p.last_name : POSITION_LABELS[slot.pos]}
+                  {p && injuredIds.has(p.id) && (
+                    <span className="text-destructive"> ✚</span>
+                  )}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Réglages tactiques */}
+        <div className="space-y-4 rounded-xl border border-border bg-card p-4">
+          <h2 className="font-display text-sm font-semibold uppercase tracking-wider text-muted-foreground">
+            Consignes
+          </h2>
+          <Segmented
+            label="Mentalité"
+            value={tactic.mentality}
+            onChange={(v) => {
+              setTactic((t) => ({ ...t, mentality: v }));
+              setDirty(true);
+            }}
+            options={[
+              { value: "defensive", label: "Défensive" },
+              { value: "balanced", label: "Équilibrée" },
+              { value: "attacking", label: "Offensive" },
+            ]}
+          />
+          <Segmented
+            label="Pressing"
+            value={tactic.pressing}
+            onChange={(v) => {
+              setTactic((t) => ({ ...t, pressing: v }));
+              setDirty(true);
+            }}
+            options={[
+              { value: "low", label: "Faible" },
+              { value: "medium", label: "Moyen" },
+              { value: "high", label: "Haut" },
+            ]}
+          />
+          <Segmented
+            label="Tempo"
+            value={tactic.tempo}
+            onChange={(v) => {
+              setTactic((t) => ({ ...t, tempo: v }));
+              setDirty(true);
+            }}
+            options={[
+              { value: "slow", label: "Lent" },
+              { value: "normal", label: "Normal" },
+              { value: "fast", label: "Rapide" },
+            ]}
+          />
+          <Segmented
+            label="Largeur"
+            value={tactic.width}
+            onChange={(v) => {
+              setTactic((t) => ({ ...t, width: v }));
+              setDirty(true);
+            }}
+            options={[
+              { value: "narrow", label: "Resserré" },
+              { value: "normal", label: "Normal" },
+              { value: "wide", label: "Large" },
+            ]}
+          />
+          <Segmented
+            label="Ligne défensive"
+            value={tactic.defensive_line}
+            onChange={(v) => {
+              setTactic((t) => ({ ...t, defensive_line: v }));
+              setDirty(true);
+            }}
+            options={[
+              { value: "deep", label: "Basse" },
+              { value: "medium", label: "Moyenne" },
+              { value: "high", label: "Haute" },
+            ]}
+          />
+          <Segmented
+            label="Relance"
+            value={tactic.build_up}
+            onChange={(v) => {
+              setTactic((t) => ({ ...t, build_up: v }));
+              setDirty(true);
+            }}
+            options={[
+              { value: "short", label: "Courte" },
+              { value: "mixed", label: "Mixte" },
+              { value: "long", label: "Longue" },
+            ]}
+          />
+          <Segmented
+            label="Passes"
+            value={tactic.passing_style}
+            onChange={(v) => {
+              setTactic((t) => ({ ...t, passing_style: v }));
+              setDirty(true);
+            }}
+            options={[
+              { value: "short", label: "Courtes" },
+              { value: "mixed", label: "Mixtes" },
+              { value: "direct", label: "Directes" },
+            ]}
+          />
+          <button
+            onClick={() => {
+              setTactic((t) => ({ ...t, counter_attack: !t.counter_attack }));
+              setDirty(true);
+            }}
+            className={`w-full rounded-lg border px-3 py-2 text-sm transition-colors ${
+              tactic.counter_attack
+                ? "border-accent bg-accent/15 text-accent"
+                : "border-border text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            Contre-attaque {tactic.counter_attack ? "activée" : "désactivée"}
+          </button>
+        </div>
+      </div>
+
+      {/* Liste de l'effectif */}
+      <div className="rounded-xl border border-border bg-card">
+        <div className="border-b border-border px-4 py-3">
+          <h2 className="font-display text-sm font-semibold uppercase tracking-wider text-muted-foreground">
+            Effectif{" "}
+            {selectedSlot && (
+              <span className="text-primary">
+                — choisissez un joueur pour{" "}
+                {POSITION_LABELS[slotPosByKey.get(selectedSlot) ?? "GK"]}
+              </span>
+            )}
+          </h2>
+        </div>
+        <ul className="divide-y divide-border">
+          {players.map((p) => {
+            const assigned = assignedIds.has(p.id);
+            const injured = injuredIds.has(p.id);
+            const targetPos = selectedSlot
+              ? slotPosByKey.get(selectedSlot)
+              : undefined;
+            const compat = targetPos
+              ? positionCompatibility(
+                  targetPos,
+                  p.primary_position as PositionCode,
+                  secondaryOf(p),
+                )
+              : null;
+            return (
+              <li key={p.id}>
+                <button
+                  draggable
+                  onDragStart={(e) =>
+                    e.dataTransfer.setData("text/player-id", p.id)
+                  }
+                  onClick={() => {
+                    if (selectedSlot) placePlayer(selectedSlot, p.id);
+                  }}
+                  disabled={!selectedSlot}
+                  className={`flex w-full items-center gap-3 px-4 py-2 text-left transition-colors ${
+                    selectedSlot
+                      ? "cursor-pointer hover:bg-secondary/60"
+                      : "cursor-grab"
+                  } ${assigned ? "opacity-60" : ""}`}
+                >
+                  <span className="w-8 font-mono text-xs font-semibold text-accent">
+                    {p.primary_position}
+                  </span>
+                  <span className="flex-1 truncate text-sm">
+                    {p.first_name} {p.last_name}
+                    {injured && (
+                      <span className="ml-2 text-xs text-destructive">
+                        ✚ blessé
+                      </span>
+                    )}
+                  </span>
+                  {compat !== null && (
+                    <span
+                      className={`w-10 text-right font-mono text-xs ${
+                        compat >= 0.9
+                          ? "text-accent"
+                          : compat >= 0.7
+                            ? "text-muted-foreground"
+                            : "text-destructive"
+                      }`}
+                    >
+                      {Math.round(compat * 100)}%
+                    </span>
+                  )}
+                  <span className="w-14 text-right text-xs text-muted-foreground">
+                    {p.condition}% fi.
+                  </span>
+                  <span className="w-8 text-right font-display text-sm font-bold">
+                    {p.overall}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+    </div>
+  );
+}
+
+function Segmented<T extends string>({
+  label,
+  value,
+  onChange,
+  options,
+}: {
+  label: string;
+  value: T;
+  onChange: (v: T) => void;
+  options: { value: T; label: string }[];
+}) {
+  return (
+    <div className="space-y-1.5">
+      <span className="text-xs font-medium text-muted-foreground">{label}</span>
+      <div className="flex gap-1 rounded-lg border border-border bg-background p-1">
+        {options.map((o) => (
+          <button
+            key={o.value}
+            onClick={() => onChange(o.value)}
+            className={`flex-1 rounded-md px-2 py-1.5 text-xs transition-colors ${
+              o.value === value
+                ? "bg-primary/20 text-primary"
+                : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            {o.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
