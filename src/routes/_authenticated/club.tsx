@@ -80,10 +80,9 @@ function ClubDashboard() {
           { duration: 8000 },
         );
         if (summary.continentalWinnerName) {
-          toast.success(
-            `${summary.continentalWinnerName} remporte la Ligue Continentale !`,
-            { duration: 6000 },
-          );
+          toast.success(`${summary.continentalWinnerName} remporte la Ligue Continentale !`, {
+            duration: 6000,
+          });
         }
         const AWARD_LABELS: Record<string, string> = {
           top_scorer: "Meilleur buteur",
@@ -119,9 +118,13 @@ function ClubDashboard() {
             ? ` (${isHome ? c.penalties.home : c.penalties.away}-${isHome ? c.penalties.away : c.penalties.home} tab)`
             : "";
           if (summary.userCupResult.qualified) {
-            toast.success(`Coupe (${summary.cupRoundLabel}) : qualification ${my}-${opp}${pens} contre ${opponent} !`);
+            toast.success(
+              `Coupe (${summary.cupRoundLabel}) : qualification ${my}-${opp}${pens} contre ${opponent} !`,
+            );
           } else {
-            toast.error(`Coupe (${summary.cupRoundLabel}) : élimination ${my}-${opp}${pens} contre ${opponent}.`);
+            toast.error(
+              `Coupe (${summary.cupRoundLabel}) : élimination ${my}-${opp}${pens} contre ${opponent}.`,
+            );
           }
         }
         if (summary.userContinentalResult) {
@@ -159,12 +162,22 @@ function ClubDashboard() {
         if (summary.training.improved.length > 0 || summary.training.injuries.length > 0) {
           const parts: string[] = [];
           if (summary.training.improved.length > 0) {
-            parts.push(`${summary.training.improved.length} joueur(s) progressent à l'entraînement`);
+            parts.push(
+              `${summary.training.improved.length} joueur(s) progressent à l'entraînement`,
+            );
           }
           if (summary.training.injuries.length > 0) {
             parts.push(`blessure à l'entraînement : ${summary.training.injuries.join(", ")}`);
           }
           toast.info(`Entraînement : ${parts.join(" · ")}`);
+        }
+        if (summary.academyIntake.length > 0) {
+          toast.success(
+            summary.academyIntake.length === 1
+              ? `${summary.academyIntake[0]} rejoint votre centre de formation !`
+              : `${summary.academyIntake.length} nouveaux prospects rejoignent votre centre de formation : ${summary.academyIntake.join(", ")}.`,
+            { duration: 6000 },
+          );
         }
       }
       await Promise.all([
@@ -175,6 +188,7 @@ function ClubDashboard() {
         queryClient.invalidateQueries({ queryKey: ["transfer-market"] }),
         queryClient.invalidateQueries({ queryKey: ["notifications"] }),
         queryClient.invalidateQueries({ queryKey: ["training"] }),
+        queryClient.invalidateQueries({ queryKey: ["academy"] }),
       ]);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Simulation impossible.");
@@ -184,9 +198,7 @@ function ClubDashboard() {
   };
 
   const nextMatch = overview?.matches.find(
-    (m) =>
-      m.status === "scheduled" &&
-      (m.home_club_id === club.id || m.away_club_id === club.id),
+    (m) => m.status === "scheduled" && (m.home_club_id === club.id || m.away_club_id === club.id),
   );
   const myStanding = overview?.standings.find((s) => s.club_id === club.id);
   const rank = overview?.standings.findIndex((s) => s.club_id === club.id);
@@ -258,19 +270,18 @@ function ClubDashboard() {
                 </span>
                 <span className="font-mono text-xs text-muted-foreground">
                   J{nextMatch.matchday} ·{" "}
-                  {new Date(`${nextMatch.scheduled_date}T00:00:00Z`).toLocaleDateString(
-                    "fr-FR",
-                    { day: "numeric", month: "short", timeZone: "UTC" },
-                  )}
+                  {new Date(`${nextMatch.scheduled_date}T00:00:00Z`).toLocaleDateString("fr-FR", {
+                    day: "numeric",
+                    month: "short",
+                    timeZone: "UTC",
+                  })}
                 </span>
                 <span className="font-medium">
                   {(nextMatch.away as { name: string } | null)?.name}
                 </span>
               </div>
             ) : (
-              <p className="text-sm text-muted-foreground">
-                Plus de match programmé cette saison.
-              </p>
+              <p className="text-sm text-muted-foreground">Plus de match programmé cette saison.</p>
             )}
             {myStanding && (
               <p className="mt-4 border-t border-border pt-3 text-sm text-muted-foreground">
@@ -299,10 +310,7 @@ function ClubDashboard() {
                   } | null;
                   const isMe = s.club_id === club.id;
                   return (
-                    <tr
-                      key={s.id}
-                      className={isMe ? "bg-primary/10 font-semibold" : undefined}
-                    >
+                    <tr key={s.id} className={isMe ? "bg-primary/10 font-semibold" : undefined}>
                       <td className="py-1.5 pl-4 font-mono text-xs text-muted-foreground">
                         {i + 1}
                       </td>
@@ -310,9 +318,7 @@ function ClubDashboard() {
                       <td className="py-1.5 text-center font-mono text-xs text-muted-foreground">
                         {s.played}
                       </td>
-                      <td className="py-1.5 pr-4 text-right font-mono font-semibold">
-                        {s.points}
-                      </td>
+                      <td className="py-1.5 pr-4 text-right font-mono font-semibold">{s.points}</td>
                     </tr>
                   );
                 })}
@@ -325,15 +331,7 @@ function ClubDashboard() {
   );
 }
 
-function StatCard({
-  icon,
-  label,
-  value,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  value: string;
-}) {
+function StatCard({ icon, label, value }: { icon: React.ReactNode; label: string; value: string }) {
   return (
     <Card className="animate-in-up">
       <CardContent className="p-4">

@@ -1,5 +1,14 @@
 # Fable Football Club
 
+## État du projet — 24 août 2026
+
+La boucle hebdomadaire inclut désormais l'entraînement individuel et le centre de
+formation. Le potentiel est visible depuis l'effectif, le centre d'entraînement et
+la fiche joueur. Cette dernière présente également la marge de potentiel et
+l'historique daté des gains d'attributs. Après une journée simulée, le tableau de
+bord signale les nouveaux prospects et rafraîchit les données du centre de
+formation.
+
 Prompt — Création d'un jeu de gestion de football type Soccer Manager
 
 Je veux créer une application web de gestion de club de football inspirée de Soccer Manager et Football Manager, mais avec son propre univers, ses propres joueurs fictifs et un système multijoueur évolutif.

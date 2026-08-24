@@ -70,9 +70,7 @@ function SquadPage() {
     <AppShell>
       <div className="mb-6 animate-in-up">
         <h1 className="font-display text-2xl font-semibold">Effectif</h1>
-        <p className="text-sm text-muted-foreground">
-          {data.players.length} joueurs sous contrat
-        </p>
+        <p className="text-sm text-muted-foreground">{data.players.length} joueurs sous contrat</p>
       </div>
 
       <div className="space-y-8">
@@ -127,11 +125,16 @@ function PlayerRow({
         striped ? "bg-card/40" : "bg-card/70"
       }`}
     >
-      <span
-        className={`flex size-8 items-center justify-center rounded-md border font-display text-sm font-bold ${overallTone(player.overall)}`}
-      >
-        {player.overall}
-      </span>
+      <div className="text-center">
+        <span
+          className={`flex size-8 items-center justify-center rounded-md border font-display text-sm font-bold ${overallTone(player.overall)}`}
+        >
+          {player.overall}
+        </span>
+        <span className="mt-0.5 block font-mono text-[9px] leading-none text-accent">
+          POT {(player.hidden as { potential?: number } | null)?.potential ?? "—"}
+        </span>
+      </div>
       <div className="min-w-0">
         <div className="flex items-center gap-2">
           <p className="truncate font-medium text-foreground">

@@ -19,7 +19,8 @@ export const Route = createFileRoute("/_authenticated/entrainement")({
       { title: "Entraînement — MATCHDAY" },
       {
         name: "description",
-        content: "Programmes d'entraînement individuels : axe de travail et intensité pour chaque joueur.",
+        content:
+          "Programmes d'entraînement individuels : axe de travail et intensité pour chaque joueur.",
       },
     ],
   }),
@@ -61,6 +62,7 @@ type PlayerSetup = {
   birth_date: string;
   primary_position: string;
   overall: number;
+  potential: number | null;
   form: number;
   fatigue: number;
   focus: string;
@@ -86,8 +88,7 @@ function TrainingPage() {
       setEdits({});
       await queryClient.invalidateQueries({ queryKey: ["training"] });
     },
-    onError: (e) =>
-      toast.error(e instanceof Error ? e.message : "Enregistrement impossible."),
+    onError: (e) => toast.error(e instanceof Error ? e.message : "Enregistrement impossible."),
   });
 
   if (!data) {
@@ -137,9 +138,7 @@ function TrainingPage() {
     <AppShell>
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="font-display text-2xl font-bold tracking-tight">
-            Centre d'entraînement
-          </h1>
+          <h1 className="font-display text-2xl font-bold tracking-tight">Centre d'entraînement</h1>
           <p className="text-sm text-muted-foreground">
             {players.length} joueurs · effets appliqués après chaque journée
           </p>
@@ -158,11 +157,11 @@ function TrainingPage() {
           </CardTitle>
         </CardHeader>
         <CardContent className="text-xs leading-relaxed text-muted-foreground">
-          Chaque semaine, un joueur peut progresser sur les attributs de son axe. Les jeunes
-          avec une marge de progression apprennent plus vite. L'intensité <strong>Intensif</strong>{" "}
-          accélère la progression (+30 %) mais ajoute 5 points de fatigue et un risque de
-          blessure ; <strong>Léger</strong> préserve l'organisme. Valeurs indicatives par joueur :
-          axe adapté au poste recommandé.
+          Chaque semaine, un joueur peut progresser sur les attributs de son axe. Les jeunes avec
+          une marge de progression apprennent plus vite. L'intensité <strong>Intensif</strong>{" "}
+          accélère la progression (+30 %) mais ajoute 5 points de fatigue et un risque de blessure ;{" "}
+          <strong>Léger</strong> préserve l'organisme. Valeurs indicatives par joueur : axe adapté
+          au poste recommandé.
         </CardContent>
       </Card>
 
@@ -189,6 +188,7 @@ function TrainingPage() {
                   <th className="px-2 py-2.5">Pos</th>
                   <th className="px-2 py-2.5">Âge</th>
                   <th className="px-2 py-2.5">Ovr</th>
+                  <th className="px-2 py-2.5">Pot</th>
                   <th className="px-2 py-2.5">Fatigue</th>
                   <th className="px-2 py-2.5">Axe de travail</th>
                   <th className="px-4 py-2.5">Intensité</th>
@@ -223,6 +223,9 @@ function TrainingPage() {
                         <span className="inline-flex w-8 justify-center rounded bg-secondary px-1 py-0.5 text-xs font-bold">
                           {p.overall}
                         </span>
+                      </td>
+                      <td className="px-2 py-2 font-mono text-xs font-semibold text-accent">
+                        {p.potential ?? "—"}
                       </td>
                       <td className="px-2 py-2">
                         <div className="h-1.5 w-16 overflow-hidden rounded-full bg-secondary">
