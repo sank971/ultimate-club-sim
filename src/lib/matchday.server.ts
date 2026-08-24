@@ -19,6 +19,7 @@ import { buildAutoLineup, type LineupSlotAssignment } from "@/engine/lineup";
 import { clamp, mulberry32, hashSeed } from "@/engine/rng";
 import { processMatchdayFinances, type ClubFinanceDelta } from "./finances.server";
 import { generateIncomingOffers } from "./transfers.server";
+import { applyWeeklyTraining, type TrainingEffectsSummary } from "./training.server";
 
 type Admin = typeof supabaseAdmin;
 type PlayerRow = Tables<"players">;
@@ -47,6 +48,7 @@ export interface MatchdaySummary {
   userResult: MatchResultSummary | null;
   userFinances: ClubFinanceDelta | null;
   incomingOffers: number;
+  training: TrainingEffectsSummary;
 }
 
 function toTacticSettings(row: TacticRow | null): TacticSettings {
@@ -389,6 +391,13 @@ export async function simulateNextMatchday(
     rng: mulberry32(hashSeed(`${season.id}:${matchday}:incoming`)),
   });
 
+  // 6d. Entraînement hebdomadaire des joueurs ayant un programme.
+  const training = await applyWeeklyTraining(admin, {
+    worldId: world.id,
+    gameDate: newDate,
+    rng: mulberry32(hashSeed(`${season.id}:${matchday}:training`)),
+  });
+
   // 7. News + notification.
   const scoreLines = results.map((r) => `${r.homeShort} ${r.homeScore}-${r.awayScore} ${r.awayShort}`);
   await admin.from("news").insert({
@@ -433,6 +442,7 @@ export async function simulateNextMatchday(
     userResult,
     userFinances,
     incomingOffers,
+    training,
   };
 }
 
