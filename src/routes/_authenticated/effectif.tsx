@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useQuery } from "@tanstack/react-query";
 import { positionGroup, POSITION_LABELS, type PositionCode } from "@/engine/positions";
@@ -120,8 +120,10 @@ function PlayerRow({
   striped: boolean;
 }) {
   return (
-    <div
-      className={`grid grid-cols-[2.2rem_1fr_auto] items-center gap-3 px-4 py-3 sm:grid-cols-[2.2rem_1.6fr_3rem_4rem_5rem_5rem] ${
+    <Link
+      to="/joueur/$playerId"
+      params={{ playerId: player.id }}
+      className={`grid grid-cols-[2.2rem_1fr_auto] items-center gap-3 px-4 py-3 transition-colors hover:bg-secondary/60 sm:grid-cols-[2.2rem_1.6fr_3rem_4rem_5rem_5rem] ${
         striped ? "bg-card/40" : "bg-card/70"
       }`}
     >
@@ -165,6 +167,6 @@ function PlayerRow({
       <span className="text-right font-mono text-xs text-muted-foreground">
         {contract ? `${formatMoney(contract.weekly_wage)}/sem` : "—"}
       </span>
-    </div>
+    </Link>
   );
 }

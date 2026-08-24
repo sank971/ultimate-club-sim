@@ -11,6 +11,7 @@ const NAV_ITEMS = [
   { to: "/effectif", label: "Effectif" },
   { to: "/tactique", label: "Tactique" },
   { to: "/matchs", label: "Matchs" },
+  { to: "/transferts", label: "Transferts" },
 ] as const;
 
 export function AppShell({ children }: { children: React.ReactNode }) {
