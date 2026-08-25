@@ -174,6 +174,8 @@ export async function promoteProspectToSenior(
       condition: 95,
       fatigue: 0,
       form: 50,
+      // Un jeune promu du centre est encore inconnu du public.
+      popularity: 12,
       market_value: marketValue,
     })
     .select("id")
