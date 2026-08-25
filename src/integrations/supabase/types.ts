@@ -1011,6 +1011,7 @@ export type Database = {
           morale: number
           nationality: string
           overall: number
+          popularity: number
           preferred_foot: string
           primary_position: string
           secondary_positions: string[]
@@ -1032,6 +1033,7 @@ export type Database = {
           morale?: number
           nationality?: string
           overall?: number
+          popularity?: number
           preferred_foot?: string
           primary_position: string
           secondary_positions?: string[]
@@ -1053,6 +1055,7 @@ export type Database = {
           morale?: number
           nationality?: string
           overall?: number
+          popularity?: number
           preferred_foot?: string
           primary_position?: string
           secondary_positions?: string[]

@@ -18,7 +18,12 @@ import {
 } from "@/engine/positions";
 import { buildAutoLineup, type LineupSlotAssignment } from "@/engine/lineup";
 import { clamp, mulberry32, hashSeed } from "@/engine/rng";
+import { matchPopularityDelta } from "@/engine/popularity";
 import { processMatchdayFinances, type ClubFinanceDelta } from "./finances.server";
+import {
+  processWeeklyShirtSales,
+  type ClubShirtSales,
+} from "./popularity.server";
 import { generateIncomingOffers } from "./transfers.server";
 import { applyWeeklyTraining, type TrainingEffectsSummary } from "./training.server";
 import { processAcademyWeekly } from "./academy.server";
@@ -77,6 +82,7 @@ export interface MatchdaySummary {
   incomingOffers: number;
   training: TrainingEffectsSummary;
   academyIntake: string[];
+  shirtSales: ClubShirtSales | null;
 }
 
 export type PlayMatchdayResult = MatchdaySummary | RolloverSummary;
@@ -337,9 +343,19 @@ async function playFixture(
       1,
       99,
     );
+    // Popularité : les grosses notes et les buts font vendre des maillots.
+    const newPopularity = clamp(
+      entry.row.popularity + matchPopularityDelta(s),
+      1,
+      99,
+    );
     await admin
       .from("players")
-      .update({ condition: newCondition, form: newForm })
+      .update({
+        condition: newCondition,
+        form: newForm,
+        popularity: newPopularity,
+      })
       .eq("id", playerId);
   }
 
@@ -623,6 +639,17 @@ export async function simulateNextMatchday(
     });
   }
 
+  // 6f. Boutique : ventes hebdomadaires de maillots (fonction de la
+  // popularité) + récupération naturelle de la fatigue.
+  const shirtSalesAll = await processWeeklyShirtSales(admin, {
+    worldId: world.id,
+    seasonId: season.id,
+    gameDate: newDate,
+    clubIds,
+  });
+  const userShirtSales =
+    shirtSalesAll.find((s) => s.clubId === userClub.id) ?? null;
+
   // 7. News + notifications.
   const scoreLines = results.map(
     (r) => `${r.homeShort} ${r.homeScore}-${r.awayScore} ${r.awayShort}`,
@@ -772,6 +799,7 @@ export async function simulateNextMatchday(
     incomingOffers,
     training,
     academyIntake,
+    shirtSales: userShirtSales,
   };
 }
 

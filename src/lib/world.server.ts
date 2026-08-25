@@ -8,6 +8,7 @@ import type { Json, TablesInsert } from "@/integrations/supabase/types";
 import { mulberry32, hashSeed, randInt } from "@/engine/rng";
 import { generateClubNames, NATIONALITIES } from "@/engine/names";
 import { generateSquad, type GeneratedPlayer } from "@/engine/player-generator";
+import { initialPopularity } from "@/engine/popularity";
 import { buildAutoLineup } from "@/engine/lineup";
 import { generateRoundRobin } from "@/engine/schedule";
 import { DEFAULT_TACTIC } from "@/engine/positions";
@@ -191,6 +192,7 @@ export async function generateWorld(
           condition: p.condition,
           fatigue: p.fatigue,
           form: p.form,
+          popularity: initialPopularity(p.overall, club.reputation),
         });
       }
     }
