@@ -9,6 +9,8 @@ import {
   CONTINENTAL_ROUND_LABELS,
   CONTINENTAL_NAME,
 } from "./continental.server";
+import { calculateSquadRating } from "@/engine/team-rating";
+import type { LineupSlotAssignment } from "@/engine/lineup";
 
 const GROUP_NAMES = ["A", "B"];
 
@@ -57,7 +59,77 @@ export const getSeasonOverview = createServerFn({ method: "GET" })
         .order("matchday", { ascending: true }),
     ]);
 
-    return { season, clubId: club.id, standings: standings ?? [], matches: matches ?? [] };
+    const allMatches = matches ?? [];
+    const nextMatch = allMatches.find(
+      (match) =>
+        match.status === "scheduled" &&
+        (match.home_club_id === club.id || match.away_club_id === club.id),
+    );
+
+    let nextOpponent = null;
+    if (nextMatch) {
+      const opponentId =
+        nextMatch.home_club_id === club.id ? nextMatch.away_club_id : nextMatch.home_club_id;
+      const [{ data: tactic }, { data: lineup }, { data: players }, { data: ratings }] =
+        await Promise.all([
+          context.supabase
+            .from("tactics")
+            .select("formation")
+            .eq("club_id", opponentId)
+            .maybeSingle(),
+          context.supabase.from("lineups").select("slots").eq("club_id", opponentId).maybeSingle(),
+          context.supabase
+            .from("players")
+            .select("id, first_name, last_name, overall")
+            .eq("club_id", opponentId),
+          context.supabase
+            .from("match_players")
+            .select("player_id, rating")
+            .eq("club_id", opponentId),
+        ]);
+
+      const ratingTotals = new Map<string, { total: number; count: number }>();
+      for (const row of ratings ?? []) {
+        if (row.rating == null) continue;
+        const current = ratingTotals.get(row.player_id) ?? { total: 0, count: 0 };
+        current.total += Number(row.rating);
+        current.count += 1;
+        ratingTotals.set(row.player_id, current);
+      }
+      const playerById = new Map((players ?? []).map((player) => [player.id, player]));
+      const slots = Array.isArray(lineup?.slots)
+        ? (lineup.slots as unknown as LineupSlotAssignment[])
+        : [];
+
+      nextOpponent = {
+        clubId: opponentId,
+        formation: tactic?.formation ?? "4-4-2",
+        squadRating: calculateSquadRating((players ?? []).map((player) => player.overall)),
+        starters: slots.flatMap((slot) => {
+          const player = playerById.get(slot.playerId);
+          if (!player) return [];
+          const rating = ratingTotals.get(player.id);
+          return [
+            {
+              slotKey: slot.slotKey,
+              playerId: player.id,
+              firstName: player.first_name,
+              lastName: player.last_name,
+              overall: player.overall,
+              averageRating: rating?.count ? rating.total / rating.count : null,
+            },
+          ];
+        }),
+      };
+    }
+
+    return {
+      season,
+      clubId: club.id,
+      standings: standings ?? [],
+      matches: allMatches,
+      nextOpponent,
+    };
   });
 
 const CUP_ROUND_LABELS: Record<number, string> = {
