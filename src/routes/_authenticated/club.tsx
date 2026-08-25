@@ -21,6 +21,7 @@ import { getNewsFeed, NEWS_TYPE_LABELS } from "@/lib/news.functions";
 import { AppShell } from "@/components/AppShell";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { FORMATIONS } from "@/engine/positions";
 
 export const Route = createFileRoute("/_authenticated/club")({
   head: () => ({
@@ -295,22 +296,25 @@ function ClubDashboard() {
           </CardHeader>
           <CardContent>
             {nextMatch ? (
-              <div className="flex items-center justify-between">
-                <span className="font-medium">
-                  {(nextMatch.home as { name: string } | null)?.name}
-                </span>
-                <span className="font-mono text-xs text-muted-foreground">
-                  J{nextMatch.matchday} ·{" "}
-                  {new Date(`${nextMatch.scheduled_date}T00:00:00Z`).toLocaleDateString("fr-FR", {
-                    day: "numeric",
-                    month: "short",
-                    timeZone: "UTC",
-                  })}
-                </span>
-                <span className="font-medium">
-                  {(nextMatch.away as { name: string } | null)?.name}
-                </span>
-              </div>
+              <>
+                <div className="flex items-center justify-between gap-3">
+                  <span className="font-medium">
+                    {(nextMatch.home as { name: string } | null)?.name}
+                  </span>
+                  <span className="shrink-0 font-mono text-xs text-muted-foreground">
+                    J{nextMatch.matchday} ·{" "}
+                    {new Date(`${nextMatch.scheduled_date}T00:00:00Z`).toLocaleDateString("fr-FR", {
+                      day: "numeric",
+                      month: "short",
+                      timeZone: "UTC",
+                    })}
+                  </span>
+                  <span className="text-right font-medium">
+                    {(nextMatch.away as { name: string } | null)?.name}
+                  </span>
+                </div>
+                {overview.nextOpponent && <OpponentLineup opponent={overview.nextOpponent} />}
+              </>
             ) : (
               <p className="text-sm text-muted-foreground">Plus de match programmé cette saison.</p>
             )}
@@ -417,6 +421,73 @@ function ClubDashboard() {
         </CardContent>
       </Card>
     </AppShell>
+  );
+}
+
+type NextOpponent = NonNullable<
+  NonNullable<Awaited<ReturnType<typeof getSeasonOverview>>>["nextOpponent"]
+>;
+
+function OpponentLineup({ opponent }: { opponent: NextOpponent }) {
+  const formationSlots = FORMATIONS[opponent.formation] ?? FORMATIONS["4-4-2"]!;
+  const starterBySlot = new Map(opponent.starters.map((starter) => [starter.slotKey, starter]));
+
+  return (
+    <div className="mt-4 border-t border-border pt-4">
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <div>
+          <p className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+            Composition adverse
+          </p>
+          <p className="font-mono text-xs text-muted-foreground">{opponent.formation}</p>
+        </div>
+        <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-1.5 text-right">
+          <p className="text-[9px] font-medium uppercase tracking-wider text-muted-foreground">
+            Note globale
+          </p>
+          <p className="font-display text-lg font-bold leading-none text-destructive">
+            {opponent.squadRating ?? "—"}
+          </p>
+        </div>
+      </div>
+
+      <div className="relative aspect-[100/64] w-full overflow-hidden rounded-lg border border-emerald-400/25 bg-emerald-950/35">
+        <div className="pointer-events-none absolute inset-2 rounded-sm border border-white/20" />
+        <div className="pointer-events-none absolute bottom-2 left-1/2 top-2 w-px bg-white/20" />
+        <div className="pointer-events-none absolute left-1/2 top-1/2 size-14 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/20" />
+        <div className="pointer-events-none absolute left-2 top-1/2 h-2/5 w-[11%] -translate-y-1/2 border border-l-0 border-white/20" />
+        <div className="pointer-events-none absolute right-2 top-1/2 h-2/5 w-[11%] -translate-y-1/2 border border-r-0 border-white/20" />
+
+        {formationSlots.map((slot) => {
+          const player = starterBySlot.get(slot.key);
+          return (
+            <div
+              key={slot.key}
+              className="absolute w-16 -translate-x-1/2 -translate-y-1/2 text-center"
+              style={{ left: `${slot.x}%`, top: `${slot.y}%` }}
+              title={
+                player
+                  ? `${player.firstName} ${player.lastName} — niveau ${player.overall}, moyenne ${player.averageRating?.toFixed(1) ?? "non noté"}`
+                  : slot.pos
+              }
+            >
+              <div className="mx-auto flex size-8 items-center justify-center rounded-full border border-white/35 bg-background/95 shadow-md">
+                <span className="font-display text-xs font-bold">{player?.overall ?? "—"}</span>
+              </div>
+              <p className="mt-0.5 truncate text-[9px] font-medium leading-none text-white">
+                {player?.lastName ?? slot.pos}
+              </p>
+              <p className="mt-0.5 font-mono text-[8px] leading-none text-white/65">
+                Moy. {player?.averageRating?.toFixed(1) ?? "—"}
+              </p>
+            </div>
+          );
+        })}
+      </div>
+      <p className="mt-2 text-[10px] text-muted-foreground">
+        Le nombre dans le cercle indique la note du joueur · « Moy. » sa note moyenne par match.
+      </p>
+    </div>
   );
 }
 
