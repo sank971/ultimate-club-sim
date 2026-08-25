@@ -19,6 +19,7 @@ import {
   type TacticSettings,
 } from "@/engine/positions";
 import { buildAutoLineup, type LineupSlotAssignment } from "@/engine/lineup";
+import { calculateLineupRating } from "@/engine/team-rating";
 
 const setupQueryOptions = queryOptions({
   queryKey: ["tactics-setup"],
@@ -315,6 +316,13 @@ function TacticsEditor({
     const c = compatOf(s.key);
     return assign[s.key] && c < 0.7;
   }).length;
+  const lineupRating = calculateLineupRating(
+    slots.flatMap((slot) => {
+      const playerId = assign[slot.key];
+      const player = playerId ? playerById.get(playerId) : undefined;
+      return player ? [{ overall: player.overall, compatibility: compatOf(slot.key) }] : [];
+    }),
+  );
 
   return (
     <div className="space-y-6">
@@ -326,6 +334,14 @@ function TacticsEditor({
           </p>
         </div>
         <div className="flex items-center gap-2">
+          <div className="rounded-md border border-primary/30 bg-primary/10 px-3 py-1.5 text-right">
+            <p className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+              Note du onze
+            </p>
+            <p className="font-display text-lg font-bold leading-none text-primary">
+              {lineupRating ?? "—"}
+            </p>
+          </div>
           <Button
             variant="outline"
             size="sm"

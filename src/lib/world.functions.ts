@@ -5,6 +5,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { generateWorld } from "./world.server";
+import { calculateSquadRating } from "@/engine/team-rating";
 
 export const createWorld = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -26,7 +27,13 @@ export const createWorld = createServerFn({ method: "POST" })
 export const claimClub = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input) =>
-    z.object({ worldId: z.string().uuid(), clubId: z.string().uuid(), managerName: z.string().min(2).max(40) }).parse(input),
+    z
+      .object({
+        worldId: z.string().uuid(),
+        clubId: z.string().uuid(),
+        managerName: z.string().min(2).max(40),
+      })
+      .parse(input),
   )
   .handler(async ({ data, context }) => {
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
@@ -70,5 +77,15 @@ export const getMyClub = createServerFn({ method: "GET" })
       .select("*, game_worlds(name, game_date, status, season_number)")
       .eq("manager_id", context.userId)
       .maybeSingle();
-    return data;
+    if (!data) return null;
+
+    const { data: players } = await context.supabase
+      .from("players")
+      .select("overall")
+      .eq("club_id", data.id);
+
+    return {
+      ...data,
+      squad_rating: calculateSquadRating((players ?? []).map((player) => player.overall)),
+    };
   });
