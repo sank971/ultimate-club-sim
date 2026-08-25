@@ -3,7 +3,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { CalendarDays, Coins, Landmark, Loader2, Play, Trophy, Users } from "lucide-react";
+import { CalendarDays, Coins, Gauge, Landmark, Loader2, Play, Trophy, Users } from "lucide-react";
 import { getMyClub } from "@/lib/world.functions";
 import { getSeasonOverview, playMatchday } from "@/lib/matchday.functions";
 import { AppShell } from "@/components/AppShell";
@@ -240,7 +240,12 @@ function ClubDashboard() {
         </Button>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+        <StatCard
+          icon={<Gauge className="size-4 text-primary" />}
+          label="Note globale de l'effectif"
+          value={club.squad_rating?.toString() ?? "—"}
+        />
         <StatCard
           icon={<Trophy className="size-4 text-accent" />}
           label="Objectif du conseil"
