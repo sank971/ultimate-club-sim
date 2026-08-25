@@ -132,6 +132,43 @@ export const getSeasonOverview = createServerFn({ method: "GET" })
     };
   });
 
+// Calendrier transversal du club : championnat et coupes de la saison en cours.
+export const getClubCalendar = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    const { data: club } = await context.supabase
+      .from("clubs")
+      .select("id, world_id")
+      .eq("manager_id", context.userId)
+      .maybeSingle();
+    if (!club) return null;
+
+    const { data: seasonRows } = await context.supabase
+      .from("seasons")
+      .select("id, label")
+      .eq("world_id", club.world_id)
+      .order("started_on", { ascending: false });
+    if (!seasonRows?.length) return { clubId: club.id, seasonLabel: null, matches: [] };
+
+    // Plusieurs compétitions partagent le même libellé de saison. Ne conserver
+    // que ce millésime évite de mélanger les calendriers des saisons précédentes.
+    const seasonLabel = seasonRows[0]!.label;
+    const seasonIds = seasonRows
+      .filter((season) => season.label === seasonLabel)
+      .map((season) => season.id);
+
+    const { data: matches } = await context.supabase
+      .from("matches")
+      .select(
+        "id, matchday, scheduled_date, status, home_score, away_score, home_club_id, away_club_id, competition:competitions(name, type), home:clubs!matches_home_club_id_fkey(name, short_name, primary_color), away:clubs!matches_away_club_id_fkey(name, short_name, primary_color)",
+      )
+      .in("season_id", seasonIds)
+      .or(`home_club_id.eq.${club.id},away_club_id.eq.${club.id}`)
+      .order("scheduled_date", { ascending: true });
+
+    return { clubId: club.id, seasonLabel, matches: matches ?? [] };
+  });
+
 const CUP_ROUND_LABELS: Record<number, string> = {
   1: "8es de finale",
   2: "Quarts de finale",
@@ -183,8 +220,7 @@ export const getCupOverview = createServerFn({ method: "GET" })
       })
       .filter((id): id is string => !!id);
 
-    const winnerId =
-      maxPlayedRound === 4 && aliveIds.length === 1 ? aliveIds[0]! : null;
+    const winnerId = maxPlayedRound === 4 && aliveIds.length === 1 ? aliveIds[0]! : null;
 
     return {
       season: { id: cupSeason.id, label: cupSeason.label, status: cupSeason.status },
@@ -193,8 +229,7 @@ export const getCupOverview = createServerFn({ method: "GET" })
       matches: matches ?? [],
       aliveIds,
       winnerId,
-      userEliminated:
-        maxPlayedRound > 0 && !aliveIds.includes(club.id) && winnerId !== club.id,
+      userEliminated: maxPlayedRound > 0 && !aliveIds.includes(club.id) && winnerId !== club.id,
     };
   });
 
@@ -290,9 +325,8 @@ export const getContinentalOverview = createServerFn({ method: "GET" })
     let winnerId: string | null = null;
     const finalMatch = knockout.find((m) => m.matchday === 5 && m.status === "played");
     if (finalMatch) {
-      const pens = (
-        finalMatch.stats as { _penalties?: { home: number; away: number } } | null
-      )?._penalties;
+      const pens = (finalMatch.stats as { _penalties?: { home: number; away: number } } | null)
+        ?._penalties;
       winnerId =
         finalMatch.home_score === finalMatch.away_score && pens
           ? pens.home > pens.away
@@ -329,30 +363,26 @@ export const getSquad = createServerFn({ method: "GET" })
       .maybeSingle();
     if (!club) return null;
 
-    const [{ data: players }, { data: contracts }, { data: injuries }] =
-      await Promise.all([
-        context.supabase
-          .from("players")
-          .select("*, attrs:player_attributes(*), hidden:player_hidden_attributes(potential)")
-          .eq("club_id", club.id)
-          .order("overall", { ascending: false }),
-        context.supabase
-          .from("player_contracts")
-          .select("player_id, weekly_wage, end_date, squad_status")
-          .eq("club_id", club.id),
-        context.supabase
-          .from("player_injuries")
-          .select("player_id, type, severity, return_date")
-          .in(
-            "player_id",
-            (
-              await context.supabase
-                .from("players")
-                .select("id")
-                .eq("club_id", club.id)
-            ).data?.map((p) => p.id) ?? ["00000000-0000-0000-0000-000000000000"],
-          ),
-      ]);
+    const [{ data: players }, { data: contracts }, { data: injuries }] = await Promise.all([
+      context.supabase
+        .from("players")
+        .select("*, attrs:player_attributes(*), hidden:player_hidden_attributes(potential)")
+        .eq("club_id", club.id)
+        .order("overall", { ascending: false }),
+      context.supabase
+        .from("player_contracts")
+        .select("player_id, weekly_wage, end_date, squad_status")
+        .eq("club_id", club.id),
+      context.supabase
+        .from("player_injuries")
+        .select("player_id, type, severity, return_date")
+        .in(
+          "player_id",
+          (await context.supabase.from("players").select("id").eq("club_id", club.id)).data?.map(
+            (p) => p.id,
+          ) ?? ["00000000-0000-0000-0000-000000000000"],
+        ),
+    ]);
 
     return {
       gameDate: (club.game_worlds as { game_date: string } | null)?.game_date ?? null,
