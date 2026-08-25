@@ -1,11 +1,23 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { CalendarDays, Coins, Gauge, Landmark, Loader2, Play, Trophy, Users } from "lucide-react";
+import {
+  ArrowRight,
+  CalendarDays,
+  Coins,
+  Gauge,
+  Landmark,
+  Loader2,
+  Newspaper,
+  Play,
+  Trophy,
+  Users,
+} from "lucide-react";
 import { getMyClub } from "@/lib/world.functions";
 import { getSeasonOverview, playMatchday } from "@/lib/matchday.functions";
+import { getNewsFeed, NEWS_TYPE_LABELS } from "@/lib/news.functions";
 import { AppShell } from "@/components/AppShell";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -39,6 +51,7 @@ function ClubDashboard() {
   const queryClient = useQueryClient();
   const fetchClub = useServerFn(getMyClub);
   const fetchOverview = useServerFn(getSeasonOverview);
+  const fetchNews = useServerFn(getNewsFeed);
   const playFn = useServerFn(playMatchday);
   const [playing, setPlaying] = useState(false);
 
@@ -50,6 +63,12 @@ function ClubDashboard() {
     queryKey: ["season-overview"],
     queryFn: () => fetchOverview(),
     enabled: !!club,
+  });
+  const { data: news, isLoading: isNewsLoading } = useQuery({
+    queryKey: ["news-feed"],
+    queryFn: () => fetchNews(),
+    enabled: !!club,
+    refetchInterval: 30_000,
   });
 
   useEffect(() => {
@@ -195,6 +214,7 @@ function ClubDashboard() {
         queryClient.invalidateQueries({ queryKey: ["notifications"] }),
         queryClient.invalidateQueries({ queryKey: ["training"] }),
         queryClient.invalidateQueries({ queryKey: ["academy"] }),
+        queryClient.invalidateQueries({ queryKey: ["news-feed"] }),
       ]);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Simulation impossible.");
@@ -338,6 +358,64 @@ function ClubDashboard() {
           </CardContent>
         </Card>
       </div>
+
+      <Card className="mt-4 animate-in-up">
+        <CardHeader className="flex-row items-center justify-between gap-4 space-y-0">
+          <div>
+            <CardTitle className="flex items-center gap-2 font-display text-base">
+              <Newspaper className="size-4 text-primary" />
+              Dernières actualités
+            </CardTitle>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Les derniers événements de votre monde
+            </p>
+          </div>
+          <Button asChild variant="ghost" size="sm">
+            <Link to="/news">
+              Toutes les news
+              <ArrowRight />
+            </Link>
+          </Button>
+        </CardHeader>
+        <CardContent>
+          {isNewsLoading ? (
+            <p className="animate-pulse text-sm text-muted-foreground">
+              Chargement des actualités…
+            </p>
+          ) : news?.items.length ? (
+            <div className="divide-y divide-border">
+              {news.items.slice(0, 3).map((item) => (
+                <article
+                  key={item.id}
+                  className="grid gap-2 py-3 first:pt-0 last:pb-0 sm:grid-cols-[8rem_1fr_auto] sm:items-center"
+                >
+                  <span className="w-fit rounded-full border border-border bg-secondary px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                    {NEWS_TYPE_LABELS[item.type] ?? item.type}
+                  </span>
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-medium text-foreground">{item.title}</p>
+                    {item.body && (
+                      <p className="mt-0.5 truncate text-xs text-muted-foreground">{item.body}</p>
+                    )}
+                  </div>
+                  <time className="flex items-center gap-1 whitespace-nowrap font-mono text-[11px] text-muted-foreground">
+                    <CalendarDays className="size-3" />
+                    {new Date(item.created_at).toLocaleDateString("fr-FR", {
+                      day: "numeric",
+                      month: "short",
+                      timeZone: "UTC",
+                    })}
+                  </time>
+                </article>
+              ))}
+            </div>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              Aucune actualité pour l'instant — jouez votre première journée !
+            </p>
+          )}
+        </CardContent>
+      </Card>
     </AppShell>
   );
 }
