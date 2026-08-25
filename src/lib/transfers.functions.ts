@@ -2,12 +2,8 @@
 
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import {
-  computeAskingPrice,
-  submitOffer,
-  answerCounter,
-  answerIncoming,
-} from "./transfers.server";
+import { computeAskingPrice, submitOffer, answerCounter, answerIncoming } from "./transfers.server";
+import { getTransferWindowStatus } from "@/engine/transfer-window";
 
 export const getTransferMarket = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
@@ -60,6 +56,8 @@ export const getTransferMarket = createServerFn({ method: "GET" })
       };
     });
 
+    const gameDate = (club.game_worlds as { game_date: string } | null)?.game_date ?? "2026-08-01";
+
     return {
       club: {
         id: club.id,
@@ -67,8 +65,8 @@ export const getTransferMarket = createServerFn({ method: "GET" })
         balance: club.balance,
         transfer_budget: club.transfer_budget,
       },
-      gameDate:
-        (club.game_worlds as { game_date: string } | null)?.game_date ?? "2026-08-01",
+      gameDate,
+      transferWindow: getTransferWindowStatus(gameDate),
       players: market,
       offers: offers ?? [],
       incoming: incoming ?? [],

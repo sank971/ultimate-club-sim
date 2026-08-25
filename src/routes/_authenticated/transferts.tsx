@@ -2,7 +2,7 @@ import { useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Search, Wallet, Send, Inbox } from "lucide-react";
+import { Search, Wallet, Send, Inbox, CalendarDays, LockKeyhole } from "lucide-react";
 import { toast } from "sonner";
 import {
   getTransferMarket,
@@ -33,6 +33,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { positionGroup, POSITION_LABELS, type PositionCode } from "@/engine/positions";
 import { formatMoney, ageAt, SQUAD_STATUS_LABELS, OFFER_STATUS_LABELS } from "@/lib/format";
+import { formatTransferDate } from "@/engine/transfer-window";
 
 export const Route = createFileRoute("/_authenticated/transferts")({
   head: () => ({
@@ -73,8 +74,7 @@ function TransfersPage() {
   const [amount, setAmount] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  const invalidate = () =>
-    queryClient.invalidateQueries({ queryKey: ["transfer-market"] });
+  const invalidate = () => queryClient.invalidateQueries({ queryKey: ["transfer-market"] });
 
   const submitOffer = async () => {
     if (!offerTarget) return;
@@ -180,6 +180,33 @@ function TransfersPage() {
         </div>
       </div>
 
+      <Card
+        className={`mb-4 ${data.transferWindow.isOpen ? "border-success/40 bg-success/5" : "border-warning/40 bg-warning/5"}`}
+      >
+        <CardContent className="flex items-center gap-3 py-3">
+          {data.transferWindow.isOpen ? (
+            <CalendarDays className="size-5 shrink-0 text-success" />
+          ) : (
+            <LockKeyhole className="size-5 shrink-0 text-warning" />
+          )}
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-semibold">
+              {data.transferWindow.isOpen
+                ? `${data.transferWindow.name} ouvert`
+                : "Marché des transferts fermé"}
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {data.transferWindow.isOpen
+                ? `Vous pouvez négocier jusqu'au ${formatTransferDate(data.transferWindow.closesOn)} inclus.`
+                : `La prochaine période ouvre le ${formatTransferDate(data.transferWindow.opensOn)}.`}
+            </p>
+          </div>
+          <Badge variant={data.transferWindow.isOpen ? "default" : "secondary"}>
+            {data.transferWindow.isOpen ? "OUVERT" : "FERMÉ"}
+          </Badge>
+        </CardContent>
+      </Card>
+
       <Tabs defaultValue="market" className="animate-in-up">
         <TabsList>
           <TabsTrigger value="market">Marché</TabsTrigger>
@@ -267,14 +294,12 @@ function TransfersPage() {
                     />
                     {(p.club as { short_name?: string } | null)?.short_name}
                     {" · "}
-                    {POSITION_LABELS[p.primary_position as PositionCode] ?? p.primary_position} ·{" "}
-                    {ageAt(p.birth_date, data.gameDate)} ans
+                    {POSITION_LABELS[p.primary_position as PositionCode] ??
+                      p.primary_position} · {ageAt(p.birth_date, data.gameDate)} ans
                   </p>
                 </div>
                 <span className="hidden text-center text-xs text-muted-foreground sm:block">
-                  {p.contract
-                    ? (SQUAD_STATUS_LABELS[p.contract.squad_status] ?? "—")
-                    : "—"}
+                  {p.contract ? (SQUAD_STATUS_LABELS[p.contract.squad_status] ?? "—") : "—"}
                 </span>
                 <span className="hidden text-right font-mono text-xs text-muted-foreground sm:block">
                   {formatMoney(p.market_value)}
@@ -291,6 +316,12 @@ function TransfersPage() {
                 <Button
                   size="sm"
                   variant="outline"
+                  disabled={!data.transferWindow.isOpen}
+                  title={
+                    data.transferWindow.isOpen
+                      ? "Faire une offre"
+                      : "Les offres sont indisponibles hors mercato"
+                  }
                   onClick={() => {
                     setOfferTarget(p);
                     setAmount(String(p.askingPrice));
@@ -357,7 +388,11 @@ function TransfersPage() {
                       </div>
                       {o.status === "countered" ? (
                         <div className="flex gap-2">
-                          <Button size="sm" onClick={() => respondCounter(o.id, true)}>
+                          <Button
+                            size="sm"
+                            disabled={!data.transferWindow.isOpen}
+                            onClick={() => respondCounter(o.id, true)}
+                          >
                             Accepter {formatMoney(o.counter_amount!)}
                           </Button>
                           <Button
@@ -394,8 +429,8 @@ function TransfersPage() {
             <Card className="border-border bg-card/70">
               <CardContent className="flex flex-col items-center gap-2 py-8 text-center text-sm text-muted-foreground">
                 <Inbox className="size-5" />
-                Aucune offre reçue. Les clubs IA ciblent parfois vos joueurs après une
-                journée de championnat.
+                Aucune offre reçue. Les clubs IA ciblent parfois vos joueurs après une journée de
+                championnat.
               </CardContent>
             </Card>
           ) : (
@@ -425,15 +460,17 @@ function TransfersPage() {
                         </p>
                         <p className="text-xs text-muted-foreground">
                           Offre :{" "}
-                          <span className="font-mono text-accent">
-                            {formatMoney(o.amount)}
-                          </span>
+                          <span className="font-mono text-accent">{formatMoney(o.amount)}</span>
                           {" · "}70 % reversés au budget transferts en cas de vente
                         </p>
                       </div>
                       {o.status === "pending" ? (
                         <div className="flex gap-2">
-                          <Button size="sm" onClick={() => respondIncoming(o.id, true)}>
+                          <Button
+                            size="sm"
+                            disabled={!data.transferWindow.isOpen}
+                            onClick={() => respondIncoming(o.id, true)}
+                          >
                             Vendre {formatMoney(o.amount)}
                           </Button>
                           <Button
@@ -445,9 +482,7 @@ function TransfersPage() {
                           </Button>
                         </div>
                       ) : (
-                        <Badge
-                          variant={o.status === "accepted" ? "default" : "destructive"}
-                        >
+                        <Badge variant={o.status === "accepted" ? "default" : "destructive"}>
                           {OFFER_STATUS_LABELS[o.status] ?? o.status}
                         </Badge>
                       )}
@@ -491,9 +526,7 @@ function TransfersPage() {
                     key={f}
                     size="sm"
                     variant="outline"
-                    onClick={() =>
-                      setAmount(String(Math.round(offerTarget.askingPrice * f)))
-                    }
+                    onClick={() => setAmount(String(Math.round(offerTarget.askingPrice * f)))}
                   >
                     {Math.round(f * 100)} %
                   </Button>
