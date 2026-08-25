@@ -297,11 +297,12 @@ function PlayerPage() {
           </CardHeader>
           <CardContent>
             <RadarChart axes={radarAxes} />
-            <div className="mt-4 grid grid-cols-3 gap-3 text-center">
+            <div className="mt-4 grid grid-cols-2 gap-3 text-center sm:grid-cols-4">
               {[
                 { label: "Forme", value: player.form },
                 { label: "Condition", value: player.condition },
                 { label: "Moral", value: player.morale },
+                { label: "Popularité", value: player.popularity },
               ].map((s) => (
                 <div key={s.label}>
                   <p className="font-mono text-[10px] tracking-widest text-muted-foreground">

@@ -57,7 +57,11 @@ interface SquadPlayer {
   overall: number;
   condition: number;
   form: number;
+  fatigue: number;
 }
+
+const fatigueTone = (fatigue: number) =>
+  fatigue < 30 ? "bg-success" : fatigue < 60 ? "bg-warning" : "bg-destructive";
 
 type AssignMap = Record<string, string | null>;
 
@@ -415,6 +419,17 @@ function TacticsEditor({
                   <span className="font-display text-sm font-bold leading-tight">
                     {p ? p.overall : "—"}
                   </span>
+                  {p && (
+                    <span
+                      className="mt-0.5 h-1 w-8 overflow-hidden rounded-full bg-muted"
+                      title={`Fatigue : ${p.fatigue} %`}
+                    >
+                      <span
+                        className={`block h-full rounded-full ${fatigueTone(p.fatigue)}`}
+                        style={{ width: `${p.fatigue}%` }}
+                      />
+                    </span>
+                  )}
                 </div>
                 <div
                   className={`mt-1 max-w-20 truncate rounded px-1 text-center text-[10px] leading-tight ${
@@ -689,6 +704,18 @@ function PlayerGroup({
                     </span>
                   )}
                   <span className="font-display text-sm font-bold">{player.overall}</span>
+                  <span
+                    className="flex w-14 items-center gap-1.5 font-mono text-[10px] text-muted-foreground"
+                    title={`Fatigue : ${player.fatigue} %`}
+                  >
+                    <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
+                      <span
+                        className={`block h-full rounded-full ${fatigueTone(player.fatigue)}`}
+                        style={{ width: `${player.fatigue}%` }}
+                      />
+                    </span>
+                    {player.fatigue}
+                  </span>
                 </button>
               </li>
             );

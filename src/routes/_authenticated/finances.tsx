@@ -2,14 +2,7 @@ import { useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useQuery } from "@tanstack/react-query";
-import {
-  ArrowDownRight,
-  ArrowUpRight,
-  Coins,
-  Landmark,
-  Ticket,
-  Wallet,
-} from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, Coins, Landmark, Ticket, Wallet, Shirt } from "lucide-react";
 import { getFinances } from "@/lib/finances.functions";
 import { AppShell } from "@/components/AppShell";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -41,6 +34,7 @@ const CATEGORY_VARIANTS: Record<string, string> = {
   transfer_in: "text-success border-success/50",
   wages: "text-warning border-warning/50",
   transfer_out: "text-destructive border-destructive/50",
+  shirt_sales: "text-primary border-primary/50",
 };
 
 function FinancesPage() {
@@ -67,9 +61,7 @@ function FinancesPage() {
   const ticketingTotal = totals.get("ticketing") ?? 0;
   const wageRatio = data.club.wage_budget > 0 ? data.wageBill / data.club.wage_budget : 0;
 
-  const filtered = data.entries.filter(
-    (e) => category === "ALL" || e.category === category,
-  );
+  const filtered = data.entries.filter((e) => category === "ALL" || e.category === category);
 
   return (
     <AppShell>
@@ -109,9 +101,7 @@ function FinancesPage() {
               <Coins className="size-4 text-warning" />
               Masse salariale / sem
             </div>
-            <p className="mt-2 font-display text-lg font-semibold">
-              {formatMoney(data.wageBill)}
-            </p>
+            <p className="mt-2 font-display text-lg font-semibold">{formatMoney(data.wageBill)}</p>
             <p
               className={`mt-0.5 font-mono text-[10px] ${
                 wageRatio > 1 ? "text-destructive" : "text-muted-foreground"
@@ -128,19 +118,57 @@ function FinancesPage() {
               <Ticket className="size-4 text-primary" />
               Billetterie cumulée
             </div>
-            <p className="mt-2 font-display text-lg font-semibold">
-              {formatMoney(ticketingTotal)}
-            </p>
+            <p className="mt-2 font-display text-lg font-semibold">{formatMoney(ticketingTotal)}</p>
             {data.stadium && (
               <p className="mt-0.5 font-mono text-[10px] text-muted-foreground">
-                {data.stadium.name} ·{" "}
-                {new Intl.NumberFormat("fr-FR").format(data.stadium.capacity)} places ·{" "}
-                {formatMoney(Number(data.stadium.ticket_price))}/billet
+                {data.stadium.name} · {new Intl.NumberFormat("fr-FR").format(data.stadium.capacity)}{" "}
+                places · {formatMoney(Number(data.stadium.ticket_price))}/billet
               </p>
             )}
           </CardContent>
         </Card>
       </div>
+
+      <Card className="mt-4 animate-in-up border-primary/30">
+        <CardHeader className="pb-2">
+          <CardTitle className="flex items-center gap-2 font-display text-base">
+            <Shirt className="size-4 text-primary" />
+            Boutique du club
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_2fr]">
+          <div className="rounded-lg border border-border bg-card/50 p-3">
+            <p className="text-xs text-muted-foreground">Estimation hebdomadaire</p>
+            <p className="mt-1 font-display text-xl font-semibold text-success">
+              +{formatMoney(data.boutique.revenue)}
+            </p>
+            <p className="font-mono text-[10px] text-muted-foreground">
+              {new Intl.NumberFormat("fr-FR").format(data.boutique.shirts)} maillots estimés
+            </p>
+          </div>
+          <div>
+            <p className="mb-2 text-xs font-medium uppercase tracking-wider text-muted-foreground">
+              Top 5 des vendeurs
+            </p>
+            <div className="grid gap-1.5 sm:grid-cols-2">
+              {data.boutique.topSellers.map((player, index) => (
+                <div
+                  key={player.id}
+                  className="flex items-center gap-2 rounded-md bg-secondary/40 px-2.5 py-1.5 text-sm"
+                >
+                  <span className="w-4 font-mono text-[10px] text-primary">{index + 1}</span>
+                  <span className="min-w-0 flex-1 truncate">
+                    {player.first_name} {player.last_name}
+                  </span>
+                  <span className="font-mono text-xs text-muted-foreground">
+                    {player.popularity} pop.
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </CardContent>
+      </Card>
 
       <Card className="mt-4 animate-in-up">
         <CardHeader className="pb-2">
@@ -190,6 +218,7 @@ function FinancesPage() {
             <SelectItem value="wages">Salaires</SelectItem>
             <SelectItem value="transfer_in">Ventes de joueurs</SelectItem>
             <SelectItem value="transfer_out">Achats de joueurs</SelectItem>
+            <SelectItem value="shirt_sales">Ventes de maillots</SelectItem>
           </SelectContent>
         </Select>
       </div>
