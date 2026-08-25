@@ -4,6 +4,7 @@
 // de l'appelant dans les fonctions RPC.
 
 import type { supabaseAdmin } from "@/integrations/supabase/client.server";
+import { assertTransferWindowOpen, getTransferWindowStatus } from "@/engine/transfer-window";
 
 type Admin = typeof supabaseAdmin;
 
@@ -13,9 +14,11 @@ export function computeAskingPrice(
   aiProfile: string,
 ): number {
   const profileFactor = aiProfile === "seller" ? 1.15 : aiProfile === "buyer" ? 1.6 : 1.35;
-  const statusFactor =
-    squadStatus === "starter" ? 1.2 : squadStatus === "reserve" ? 0.85 : 1;
-  return Math.max(50_000, Math.round((marketValue * profileFactor * statusFactor) / 10_000) * 10_000);
+  const statusFactor = squadStatus === "starter" ? 1.2 : squadStatus === "reserve" ? 0.85 : 1;
+  return Math.max(
+    50_000,
+    Math.round((marketValue * profileFactor * statusFactor) / 10_000) * 10_000,
+  );
 }
 
 function contractEndFrom(startDate: string, years: number): string {
@@ -187,6 +190,7 @@ export async function submitOffer(
 ): Promise<OfferOutcome> {
   if (!Number.isFinite(amount) || amount <= 0) throw new Error("Montant invalide");
   const { buyerClub, gameDate, seasonId } = await loadContext(admin, userId);
+  assertTransferWindowOpen(gameDate);
 
   if (amount > buyerClub.transfer_budget) {
     throw new Error("Budget transferts insuffisant pour cette offre");
@@ -284,6 +288,7 @@ export async function answerCounter(
   accept: boolean,
 ): Promise<OfferOutcome> {
   const { buyerClub, gameDate, seasonId } = await loadContext(admin, userId);
+  if (accept) assertTransferWindowOpen(gameDate);
 
   const { data: offer } = await admin
     .from("transfer_offers")
@@ -385,6 +390,8 @@ export async function generateIncomingOffers(
 ): Promise<number> {
   const { userClubId, worldId, gameDate, rng } = params;
 
+  if (!getTransferWindowStatus(gameDate).isOpen) return 0;
+
   const roll = rng();
   const wanted = roll < 0.45 ? 0 : roll < 0.85 ? 1 : 2;
   if (wanted === 0) return 0;
@@ -402,10 +409,7 @@ export async function generateIncomingOffers(
         .from("players")
         .select("id, first_name, last_name, market_value, overall, form")
         .eq("club_id", userClubId),
-      admin
-        .from("player_contracts")
-        .select("player_id, squad_status")
-        .eq("club_id", userClubId),
+      admin.from("player_contracts").select("player_id, squad_status").eq("club_id", userClubId),
       admin
         .from("transfer_offers")
         .select("player_id")
@@ -436,16 +440,10 @@ export async function generateIncomingOffers(
   // Les clubs IA ne ciblent que les joueurs qu'ils peuvent réellement payer.
   const budgetCap = Math.max(0, ...(buyers ?? []).map((b) => b.transfer_budget));
   const pool = (squad ?? [])
-    .filter(
-      (p) => !injuredIds.has(p.id) && !pendingIds.has(p.id) && p.overall >= 58,
-    )
+    .filter((p) => !injuredIds.has(p.id) && !pendingIds.has(p.id) && p.overall >= 58)
     .filter(
       (p) =>
-        computeAskingPrice(
-          p.market_value,
-          statusByPlayer.get(p.id) ?? "rotation",
-          "balanced",
-        ) *
+        computeAskingPrice(p.market_value, statusByPlayer.get(p.id) ?? "rotation", "balanced") *
           0.85 <=
         budgetCap,
     )
@@ -461,10 +459,7 @@ export async function generateIncomingOffers(
       statusByPlayer.get(target.id) ?? "rotation",
       "balanced",
     );
-    const amount = Math.max(
-      50_000,
-      Math.round((basis * (0.85 + rng() * 0.45)) / 10_000) * 10_000,
-    );
+    const amount = Math.max(50_000, Math.round((basis * (0.85 + rng() * 0.45)) / 10_000) * 10_000);
 
     const eligible = (buyers ?? []).filter((b) => b.transfer_budget >= amount);
     if (eligible.length === 0) continue;
@@ -519,32 +514,37 @@ export async function answerIncoming(
   }
   if (offer.status !== "pending") throw new Error("Cette offre a déjà été traitée");
 
-  const [{ data: player }, { data: buyerClub }, { data: world }, { data: season }, { data: contract }] =
-    await Promise.all([
-      admin
-        .from("players")
-        .select("id, first_name, last_name, market_value, world_id, club_id")
-        .eq("id", offer.player_id)
-        .single(),
-      admin
-        .from("clubs")
-        .select("id, name, balance, transfer_budget, manager_id")
-        .eq("id", offer.from_club_id)
-        .single(),
-      admin.from("game_worlds").select("game_date").eq("id", offer.world_id).single(),
-      admin
-        .from("seasons")
-        .select("id")
-        .eq("world_id", offer.world_id)
-        .order("started_on", { ascending: false })
-        .limit(1)
-        .maybeSingle(),
-      admin
-        .from("player_contracts")
-        .select("weekly_wage")
-        .eq("player_id", offer.player_id)
-        .maybeSingle(),
-    ]);
+  const [
+    { data: player },
+    { data: buyerClub },
+    { data: world },
+    { data: season },
+    { data: contract },
+  ] = await Promise.all([
+    admin
+      .from("players")
+      .select("id, first_name, last_name, market_value, world_id, club_id")
+      .eq("id", offer.player_id)
+      .single(),
+    admin
+      .from("clubs")
+      .select("id, name, balance, transfer_budget, manager_id")
+      .eq("id", offer.from_club_id)
+      .single(),
+    admin.from("game_worlds").select("game_date").eq("id", offer.world_id).single(),
+    admin
+      .from("seasons")
+      .select("id")
+      .eq("world_id", offer.world_id)
+      .order("started_on", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+    admin
+      .from("player_contracts")
+      .select("weekly_wage")
+      .eq("player_id", offer.player_id)
+      .maybeSingle(),
+  ]);
   if (!player || !buyerClub) throw new Error("Joueur ou club introuvable");
 
   const playerName = `${player.first_name} ${player.last_name}`;
@@ -564,6 +564,8 @@ export async function answerIncoming(
       message: `Vous refusez l'offre de ${buyerClub.name} pour ${playerName}.`,
     };
   }
+
+  assertTransferWindowOpen(world?.game_date ?? "2026-08-01");
 
   if (player.club_id !== userClub.id) {
     throw new Error("Ce joueur n'appartient plus à votre club");
