@@ -1,7 +1,7 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import {
   ArrowRight,
@@ -16,11 +16,23 @@ import {
   Users,
 } from "lucide-react";
 import { getMyClub } from "@/lib/world.functions";
-import { getSeasonOverview, playMatchday } from "@/lib/matchday.functions";
+import {
+  getContinentalOverview,
+  getCupOverview,
+  getSeasonOverview,
+  playMatchday,
+} from "@/lib/matchday.functions";
 import { getNewsFeed, NEWS_TYPE_LABELS } from "@/lib/news.functions";
 import { AppShell } from "@/components/AppShell";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import {
+  Carousel,
+  CarouselContent,
+  CarouselItem,
+  CarouselNext,
+  CarouselPrevious,
+} from "@/components/ui/carousel";
 import { FORMATIONS } from "@/engine/positions";
 
 export const Route = createFileRoute("/_authenticated/club")({
@@ -53,6 +65,8 @@ function ClubDashboard() {
   const fetchClub = useServerFn(getMyClub);
   const fetchOverview = useServerFn(getSeasonOverview);
   const fetchNews = useServerFn(getNewsFeed);
+  const fetchCup = useServerFn(getCupOverview);
+  const fetchContinental = useServerFn(getContinentalOverview);
   const playFn = useServerFn(playMatchday);
   const [playing, setPlaying] = useState(false);
 
@@ -70,6 +84,16 @@ function ClubDashboard() {
     queryFn: () => fetchNews(),
     enabled: !!club,
     refetchInterval: 30_000,
+  });
+  const { data: cup } = useQuery({
+    queryKey: ["cup-overview"],
+    queryFn: () => fetchCup(),
+    enabled: !!club,
+  });
+  const { data: continental } = useQuery({
+    queryKey: ["continental-overview"],
+    queryFn: () => fetchContinental(),
+    enabled: !!club,
   });
 
   useEffect(() => {
@@ -331,36 +355,7 @@ function ClubDashboard() {
           </CardContent>
         </Card>
 
-        <Card className="animate-in-up">
-          <CardHeader>
-            <CardTitle className="font-display text-base">Classement</CardTitle>
-          </CardHeader>
-          <CardContent className="p-0 pb-2">
-            <table className="w-full text-sm">
-              <tbody>
-                {(overview?.standings ?? []).slice(0, 8).map((s, i) => {
-                  const c = s.club as {
-                    name: string;
-                    short_name: string;
-                  } | null;
-                  const isMe = s.club_id === club.id;
-                  return (
-                    <tr key={s.id} className={isMe ? "bg-primary/10 font-semibold" : undefined}>
-                      <td className="py-1.5 pl-4 font-mono text-xs text-muted-foreground">
-                        {i + 1}
-                      </td>
-                      <td className="py-1.5">{c?.short_name}</td>
-                      <td className="py-1.5 text-center font-mono text-xs text-muted-foreground">
-                        {s.played}
-                      </td>
-                      <td className="py-1.5 pr-4 text-right font-mono font-semibold">{s.points}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </CardContent>
-        </Card>
+        <StandingsSlider overview={overview} cup={cup} continental={continental} clubId={club.id} />
       </div>
 
       <Card className="mt-4 animate-in-up">
@@ -427,6 +422,235 @@ function ClubDashboard() {
 type NextOpponent = NonNullable<
   NonNullable<Awaited<ReturnType<typeof getSeasonOverview>>>["nextOpponent"]
 >;
+
+type SeasonOverview = NonNullable<Awaited<ReturnType<typeof getSeasonOverview>>>;
+type CupOverview = Awaited<ReturnType<typeof getCupOverview>>;
+type ContinentalOverview = Awaited<ReturnType<typeof getContinentalOverview>>;
+
+function StandingsSlider({
+  overview,
+  cup,
+  continental,
+  clubId,
+}: {
+  overview: SeasonOverview | null | undefined;
+  cup: CupOverview | undefined;
+  continental: ContinentalOverview | undefined;
+  clubId: string;
+}) {
+  const latestCupRound = cup?.matches.reduce(
+    (latest, match) => Math.max(latest, match.matchday),
+    0,
+  );
+  const cupMatches = cup?.matches.filter((match) => match.matchday === latestCupRound) ?? [];
+  const competition = overview?.season.competition as { name?: string } | null;
+
+  return (
+    <Card className="overflow-hidden animate-in-up">
+      <Carousel opts={{ loop: true }} className="h-full">
+        <CardHeader className="flex-row items-center justify-between space-y-0 pb-3">
+          <div>
+            <CardTitle className="font-display text-base">Classements</CardTitle>
+            <p className="mt-1 text-xs text-muted-foreground">Championnat et coupes</p>
+          </div>
+          <div className="flex gap-1">
+            <CarouselPrevious className="static size-8 translate-y-0" variant="ghost" />
+            <CarouselNext className="static size-8 translate-y-0" variant="ghost" />
+          </div>
+        </CardHeader>
+        <CarouselContent className="ml-0">
+          <CarouselItem className="pl-0">
+            <div className="border-y border-border bg-secondary/35 px-4 py-2">
+              <p className="font-display text-sm font-semibold text-accent">
+                {competition?.name ?? "Championnat"}
+              </p>
+              <p className="text-[11px] text-muted-foreground">
+                Saison {overview?.season.label ?? "—"}
+              </p>
+            </div>
+            <div className="max-h-72 overflow-y-auto">
+              <table className="w-full text-sm">
+                <thead className="sticky top-0 bg-card text-[10px] uppercase text-muted-foreground">
+                  <tr>
+                    <th className="py-1 pl-4 text-left">#</th>
+                    <th className="text-left">Club</th>
+                    <th>J</th>
+                    <th className="pr-4 text-right">Pts</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(overview?.standings ?? []).map((standing, index, standings) => {
+                    const team = standing.club as { short_name: string } | null;
+                    const isMe = standing.club_id === clubId;
+                    const zone = getLeagueZone(index, standings.length);
+                    return (
+                      <tr
+                        key={standing.id}
+                        className={isMe ? "bg-primary/10 font-semibold" : undefined}
+                      >
+                        <td className="relative py-1.5 pl-4 font-mono text-xs text-muted-foreground">
+                          <span
+                            className={`absolute inset-y-1 left-0 w-1 rounded-r ${zone.color}`}
+                            aria-hidden="true"
+                          />
+                          {index + 1}
+                        </td>
+                        <td className="py-1.5">{team?.short_name}</td>
+                        <td className="py-1.5 text-center font-mono text-xs text-muted-foreground">
+                          {standing.played}
+                        </td>
+                        <td className="py-1.5 pr-4 text-right font-mono font-semibold">
+                          {standing.points}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <ZoneLegend />
+          </CarouselItem>
+
+          <CarouselItem className="pl-0">
+            <CompetitionSlide title="Coupe de Francie" subtitle={cup?.season.label}>
+              {!cup ? (
+                <EmptyCompetition>La coupe démarrera à la journée 5.</EmptyCompetition>
+              ) : cupMatches.length === 0 ? (
+                <EmptyCompetition>Le tirage du premier tour est à venir.</EmptyCompetition>
+              ) : (
+                <div className="divide-y divide-border">
+                  <p className="px-4 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                    {cup.roundLabels[latestCupRound] ?? `Tour ${latestCupRound}`}
+                  </p>
+                  {cupMatches.map((match) => (
+                    <CompactCupMatch key={match.id} match={match} clubId={clubId} />
+                  ))}
+                </div>
+              )}
+            </CompetitionSlide>
+          </CarouselItem>
+
+          <CarouselItem className="pl-0">
+            <CompetitionSlide
+              title={continental?.name ?? "Ligue Continentale"}
+              subtitle={
+                continental && "exists" in continental && continental.exists
+                  ? continental.season.label
+                  : undefined
+              }
+            >
+              {!continental || !("exists" in continental) || !continental.exists ? (
+                <EmptyCompetition>
+                  La compétition continentale démarrera à la journée 3.
+                </EmptyCompetition>
+              ) : (
+                <div className="grid grid-cols-2 gap-3 p-3">
+                  {continental.groupTables.map((group) => (
+                    <div
+                      key={group.groupName}
+                      className="overflow-hidden rounded-md border border-border"
+                    >
+                      <p className="bg-secondary px-2 py-1 text-xs font-semibold">
+                        Groupe {group.groupName}
+                      </p>
+                      {group.table.map((row, index) => {
+                        const team = group.clubs.find((candidate) => candidate.id === row.clubId);
+                        return (
+                          <div
+                            key={row.clubId}
+                            className={`grid grid-cols-[1rem_1fr_auto] gap-1 px-2 py-1 text-xs ${row.clubId === clubId ? "bg-primary/10 font-semibold" : ""}`}
+                          >
+                            <span>{index + 1}</span>
+                            <span>{team?.short_name}</span>
+                            <strong>{row.points}</strong>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CompetitionSlide>
+          </CarouselItem>
+        </CarouselContent>
+      </Carousel>
+    </Card>
+  );
+}
+
+function getLeagueZone(index: number, total: number) {
+  if (index === 0) return { color: "bg-success" };
+  if (index <= 3) return { color: "bg-primary" };
+  if (index >= total - 3) return { color: "bg-destructive" };
+  return { color: "bg-transparent" };
+}
+
+function ZoneLegend() {
+  return (
+    <div className="flex flex-wrap gap-x-3 gap-y-1 border-t border-border px-4 py-2 text-[10px] text-muted-foreground">
+      <LegendDot color="bg-success" label="Promotion / titre" />
+      <LegendDot color="bg-primary" label="Barrages / Europe" />
+      <LegendDot color="bg-destructive" label="Relégation" />
+    </div>
+  );
+}
+
+function LegendDot({ color, label }: { color: string; label: string }) {
+  return (
+    <span className="flex items-center gap-1">
+      <span className={`size-2 rounded-full ${color}`} />
+      {label}
+    </span>
+  );
+}
+
+function CompetitionSlide({
+  title,
+  subtitle,
+  children,
+}: {
+  title: string;
+  subtitle?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div>
+      <div className="border-y border-border bg-secondary/35 px-4 py-2">
+        <p className="font-display text-sm font-semibold text-accent">{title}</p>
+        <p className="text-[11px] text-muted-foreground">
+          {subtitle ? `Saison ${subtitle}` : "Classement de la coupe"}
+        </p>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function EmptyCompetition({ children }: { children: ReactNode }) {
+  return <p className="px-4 py-12 text-center text-sm text-muted-foreground">{children}</p>;
+}
+
+function CompactCupMatch({
+  match,
+  clubId,
+}: {
+  match: NonNullable<CupOverview>["matches"][number];
+  clubId: string;
+}) {
+  const home = match.home as { short_name: string } | null;
+  const away = match.away as { short_name: string } | null;
+  const highlight = match.home_club_id === clubId || match.away_club_id === clubId;
+  const score = match.status === "played" ? `${match.home_score} – ${match.away_score}` : "À venir";
+  return (
+    <div
+      className={`grid grid-cols-[1fr_auto_1fr] items-center gap-2 px-4 py-2 text-sm ${highlight ? "bg-primary/10 font-semibold" : ""}`}
+    >
+      <span>{home?.short_name}</span>
+      <span className="font-mono text-xs text-muted-foreground">{score}</span>
+      <span className="text-right">{away?.short_name}</span>
+    </div>
+  );
+}
 
 function OpponentLineup({ opponent }: { opponent: NextOpponent }) {
   const formationSlots = FORMATIONS[opponent.formation] ?? FORMATIONS["4-4-2"]!;

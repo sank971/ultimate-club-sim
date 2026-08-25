@@ -33,7 +33,7 @@ export const getSeasonOverview = createServerFn({ method: "GET" })
 
     const { data: seasonRows } = await context.supabase
       .from("seasons")
-      .select("id, label, current_matchday, status, competition:competitions!inner(type)")
+      .select("id, label, current_matchday, status, competition:competitions!inner(type, name)")
       .eq("world_id", club.world_id)
       .eq("competition.type", "league")
       .order("started_on", { ascending: false })
