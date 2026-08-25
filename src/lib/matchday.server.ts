@@ -5,25 +5,14 @@
 
 import type { supabaseAdmin } from "@/integrations/supabase/client.server";
 import type { Json, Tables } from "@/integrations/supabase/types";
-import {
-  simulateMatch,
-  type EnginePlayer,
-  type EngineTeam,
-} from "@/engine/match-engine";
+import { simulateMatch, type EnginePlayer, type EngineTeam } from "@/engine/match-engine";
 import type { GeneratedPlayerAttributes } from "@/engine/player-generator";
-import {
-  DEFAULT_TACTIC,
-  type PositionCode,
-  type TacticSettings,
-} from "@/engine/positions";
+import { DEFAULT_TACTIC, type PositionCode, type TacticSettings } from "@/engine/positions";
 import { buildAutoLineup, type LineupSlotAssignment } from "@/engine/lineup";
 import { clamp, mulberry32, hashSeed } from "@/engine/rng";
 import { matchPopularityDelta } from "@/engine/popularity";
 import { processMatchdayFinances, type ClubFinanceDelta } from "./finances.server";
-import {
-  processWeeklyShirtSales,
-  type ClubShirtSales,
-} from "./popularity.server";
+import { processWeeklyShirtSales, type ClubShirtSales } from "./popularity.server";
 import { generateIncomingOffers } from "./transfers.server";
 import { applyWeeklyTraining, type TrainingEffectsSummary } from "./training.server";
 import { processAcademyWeekly } from "./academy.server";
@@ -58,8 +47,93 @@ export interface MatchResultSummary {
   awayScore: number;
   homeXg: number;
   awayXg: number;
+  homeStrength: number;
+  awayStrength: number;
+  standoutPlayers: Array<{
+    name: string;
+    clubId: string;
+    rating: number;
+    goals: number;
+    assists: number;
+  }>;
   penalties?: { home: number; away: number } | undefined;
   winnerClubId?: string | undefined;
+}
+
+function lineupStrength(team: EngineTeam): number {
+  return (
+    team.players.reduce((total, player) => {
+      const fitness = player.condition * 0.006 + player.form * 0.004;
+      return total + player.overall * (0.72 + fitness * 0.28);
+    }, 0) / team.players.length
+  );
+}
+
+function buildManagedMatchCommentary(
+  result: MatchResultSummary,
+  managedClubId: string,
+): { title: string; body: string } {
+  const isHome = result.homeClubId === managedClubId;
+  const clubName = isHome ? result.homeName : result.awayName;
+  const opponent = isHome ? result.awayName : result.homeName;
+  const goalsFor = isHome ? result.homeScore : result.awayScore;
+  const goalsAgainst = isHome ? result.awayScore : result.homeScore;
+  const xgFor = isHome ? result.homeXg : result.awayXg;
+  const xgAgainst = isHome ? result.awayXg : result.homeXg;
+  const homeExpectedStrength = result.homeStrength + 1.5;
+  const strengthGap = homeExpectedStrength - result.awayStrength;
+  const favorite =
+    Math.abs(strengthGap) < 2 ? null : strengthGap > 0 ? result.homeName : result.awayName;
+
+  const outcome =
+    goalsFor > goalsAgainst
+      ? `${clubName} s'impose ${goalsFor}-${goalsAgainst}`
+      : goalsFor < goalsAgainst
+        ? `${clubName} s'incline ${goalsFor}-${goalsAgainst}`
+        : `${clubName} concède le nul ${goalsFor}-${goalsAgainst}`;
+  const goalGap = Math.abs(goalsFor - goalsAgainst);
+  const xgGap = xgFor - xgAgainst;
+  const difficulty =
+    goalsFor === goalsAgainst
+      ? Math.abs(xgGap) < 0.6
+        ? "Une rencontre très équilibrée, indécise jusqu'au bout."
+        : xgGap > 0
+          ? "Un nul frustrant au regard des occasions créées."
+          : "Un point obtenu malgré les occasions les plus dangereuses de l'adversaire."
+      : goalsFor > goalsAgainst
+        ? goalGap >= 3 || xgGap >= 1.4
+          ? "Une victoire maîtrisée, construite avec une nette domination dans les occasions."
+          : goalGap === 1 && xgGap < 0.35
+            ? "Une victoire difficile, arrachée dans un match qui aurait pu basculer."
+            : "Un succès disputé, mais globalement mérité."
+        : goalGap >= 3 || xgGap <= -1.4
+          ? "Une défaite logique après un match largement dominé par l'adversaire."
+          : goalGap === 1 && xgGap > -0.35
+            ? "Une courte défaite au terme d'un match serré et longtemps indécis."
+            : "Une défaite dans une rencontre compliquée, malgré plusieurs opportunités.";
+  const favoriteComment = favorite
+    ? favorite === clubName
+      ? `${clubName} était considéré comme favori avant le coup d'envoi.`
+      : `${opponent} partait favori sur le papier : le résultat ${goalsFor >= goalsAgainst ? "constitue donc une belle performance" : "respecte la hiérarchie annoncée"}.`
+    : "Aucun favori net ne se détachait avant le coup d'envoi.";
+  const standoutComment = result.standoutPlayers.length
+    ? `Joueurs phares : ${result.standoutPlayers
+        .map((player) => {
+          const contributions = [
+            player.goals > 0 ? `${player.goals} but${player.goals > 1 ? "s" : ""}` : "",
+            player.assists > 0
+              ? `${player.assists} passe${player.assists > 1 ? "s" : ""} décisive${player.assists > 1 ? "s" : ""}`
+              : "",
+          ].filter(Boolean);
+          return `${player.name} (${player.rating.toFixed(1).replace(".", ",")}${contributions.length ? `, ${contributions.join(" et ")}` : ""})`;
+        })
+        .join(" ; ")}.`
+    : "Aucun joueur n'est véritablement sorti du lot.";
+
+  return {
+    title: `Après-match — ${clubName} ${goalsFor}-${goalsAgainst} ${opponent}`,
+    body: `${outcome}. ${difficulty}\n\n${favoriteComment}\n${standoutComment}\nOccasions (xG) : ${xgFor.toFixed(2).replace(".", ",")} à ${xgAgainst.toFixed(2).replace(".", ",")}.`,
+  };
 }
 
 export interface MatchdaySummary {
@@ -232,20 +306,19 @@ async function playFixture(
   }
 
   const result = simulateMatch(homeTeam, awayTeam, `${fixture.id}`);
+  const homeStrength = lineupStrength(homeTeam);
+  const awayStrength = lineupStrength(awayTeam);
 
   // Tirs au but en cas d'égalité en coupe.
   let penalties: { home: number; away: number } | undefined;
   let statsPayload: Record<string, unknown> = { ...result.stats };
   if (opts.knockout && result.homeScore === result.awayScore) {
-    penalties = simulatePenaltyShootout(
-      mulberry32(hashSeed(`${fixture.id}:penalties`)),
-    );
+    penalties = simulatePenaltyShootout(mulberry32(hashSeed(`${fixture.id}:penalties`)));
     statsPayload = { ...statsPayload, _penalties: penalties };
     result.events.push({
       minute: 120,
       type: "goal",
-      clubId:
-        penalties.home > penalties.away ? fixture.home_club_id : fixture.away_club_id,
+      clubId: penalties.home > penalties.away ? fixture.home_club_id : fixture.away_club_id,
       playerId: null,
       secondaryPlayerId: null,
       detail: `Tirs au but : ${penalties.home} - ${penalties.away}`,
@@ -333,22 +406,10 @@ async function playFixture(
       .get(clubOf.get(playerId)?.clubId ?? "")
       ?.find((x) => x.row.id === playerId);
     if (!entry) continue;
-    const newCondition = clamp(
-      entry.row.condition - 6 - Math.round(ctx.fitnessRng() * 8),
-      30,
-      100,
-    );
-    const newForm = clamp(
-      Math.round(entry.row.form * 0.6 + s.rating * 10 * 0.4),
-      1,
-      99,
-    );
+    const newCondition = clamp(entry.row.condition - 6 - Math.round(ctx.fitnessRng() * 8), 30, 100);
+    const newForm = clamp(Math.round(entry.row.form * 0.6 + s.rating * 10 * 0.4), 1, 99);
     // Popularité : les grosses notes et les buts font vendre des maillots.
-    const newPopularity = clamp(
-      entry.row.popularity + matchPopularityDelta(s),
-      1,
-      99,
-    );
+    const newPopularity = clamp(entry.row.popularity + matchPopularityDelta(s), 1, 99);
     await admin
       .from("players")
       .update({
@@ -383,6 +444,21 @@ async function playFixture(
     awayScore: result.awayScore,
     homeXg: result.homeXg,
     awayXg: result.awayXg,
+    homeStrength,
+    awayStrength,
+    standoutPlayers: [
+      ...homeTeam.players.map((player) => ({ player, clubId: homeTeam.clubId })),
+      ...awayTeam.players.map((player) => ({ player, clubId: awayTeam.clubId })),
+    ]
+      .map(({ player, clubId }) => ({
+        name: player.name,
+        clubId,
+        rating: result.stats[player.playerId]?.rating ?? 0,
+        goals: result.stats[player.playerId]?.goals ?? 0,
+        assists: result.stats[player.playerId]?.assists ?? 0,
+      }))
+      .sort((a, b) => b.rating - a.rating || b.goals - a.goals || b.assists - a.assists)
+      .slice(0, 2),
     penalties,
   };
   if (opts.knockout) {
@@ -518,14 +594,9 @@ export async function simulateNextMatchday(
       date: world.game_date,
     });
     for (const cf of cupFixtures) {
-      cupResults.push(
-        await playFixture(admin, cf, ctx, { knockout: true, leagueSeasonId: null }),
-      );
+      cupResults.push(await playFixture(admin, cf, ctx, { knockout: true, leagueSeasonId: null }));
     }
-    await admin
-      .from("seasons")
-      .update({ current_matchday: due.round })
-      .eq("id", due.cupSeasonId);
+    await admin.from("seasons").update({ current_matchday: due.round }).eq("id", due.cupSeasonId);
   }
 
   // 5b. Tour continental éventuel (journées 3, 10, 17, 22 et 28).
@@ -575,7 +646,7 @@ export async function simulateNextMatchday(
     homeMatches: [
       ...fixtures.map((f) => ({
         homeClubId: f.home_club_id,
-        opponentName: ((f.away as { name: string } | null)?.name) ?? "Adversaire",
+        opponentName: (f.away as { name: string } | null)?.name ?? "Adversaire",
       })),
       ...cupFixtures
         .filter((cf) => !homeClubsSeen.has(cf.home_club_id))
@@ -647,8 +718,7 @@ export async function simulateNextMatchday(
     gameDate: newDate,
     clubIds,
   });
-  const userShirtSales =
-    shirtSalesAll.find((s) => s.clubId === userClub.id) ?? null;
+  const userShirtSales = shirtSalesAll.find((s) => s.clubId === userClub.id) ?? null;
 
   // 7. News + notifications.
   const scoreLines = results.map(
@@ -699,14 +769,22 @@ export async function simulateNextMatchday(
   }
 
   const userResult =
-    results.find((r) => r.homeClubId === userClub.id || r.awayClubId === userClub.id) ??
-    null;
+    results.find((r) => r.homeClubId === userClub.id || r.awayClubId === userClub.id) ?? null;
   if (userResult) {
     const isHome = userResult.homeClubId === userClub.id;
     const my = isHome ? userResult.homeScore : userResult.awayScore;
     const opp = isHome ? userResult.awayScore : userResult.homeScore;
     const opponent = isHome ? userResult.awayName : userResult.homeName;
     const outcome = my > opp ? "Victoire" : my < opp ? "Défaite" : "Match nul";
+    const commentary = buildManagedMatchCommentary(userResult, userClub.id);
+    await admin.from("news").insert({
+      world_id: world.id,
+      season_id: season.id,
+      type: "matchday",
+      title: commentary.title,
+      body: commentary.body,
+      data: { matchday, matchId: userResult.matchId, commentary: true } as unknown as Json,
+    });
     await admin.from("notifications").insert({
       user_id: userId,
       world_id: world.id,
@@ -718,9 +796,7 @@ export async function simulateNextMatchday(
   }
 
   const userCupMatch =
-    cupResults.find(
-      (r) => r.homeClubId === userClub.id || r.awayClubId === userClub.id,
-    ) ?? null;
+    cupResults.find((r) => r.homeClubId === userClub.id || r.awayClubId === userClub.id) ?? null;
   let userCupResult: MatchdaySummary["userCupResult"] = null;
   if (userCupMatch && cupRoundLabel) {
     const qualified = userCupMatch.winnerClubId === userClub.id;
@@ -742,9 +818,8 @@ export async function simulateNextMatchday(
   }
 
   const userContinentalMatch =
-    continentalResults.find(
-      (r) => r.homeClubId === userClub.id || r.awayClubId === userClub.id,
-    ) ?? null;
+    continentalResults.find((r) => r.homeClubId === userClub.id || r.awayClubId === userClub.id) ??
+    null;
   let userContinentalResult: MatchdaySummary["userContinentalResult"] = null;
   if (userContinentalMatch && continentalRoundLabel) {
     const isKnockout = continentalRound >= 4;
@@ -754,9 +829,7 @@ export async function simulateNextMatchday(
     const isHome = userContinentalMatch.homeClubId === userClub.id;
     const my = isHome ? userContinentalMatch.homeScore : userContinentalMatch.awayScore;
     const opp = isHome ? userContinentalMatch.awayScore : userContinentalMatch.homeScore;
-    const opponent = isHome
-      ? userContinentalMatch.awayName
-      : userContinentalMatch.homeName;
+    const opponent = isHome ? userContinentalMatch.awayName : userContinentalMatch.homeName;
     let title: string;
     if (outcome === "qualified") {
       title = `Qualification en ${CONTINENTAL_NAME} ! ${my}-${opp} contre ${opponent}`;
