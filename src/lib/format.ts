@@ -32,4 +32,5 @@ export const FINANCE_CATEGORY_LABELS: Record<string, string> = {
   wages: "Salaires",
   transfer_in: "Vente de joueur",
   transfer_out: "Achat de joueur",
+  shirt_sales: "Ventes de maillots",
 };

@@ -154,6 +154,12 @@ function ClubDashboard() {
             `Semaine : ${f.ticketing > 0 ? `+${formatMoney(f.ticketing)} billetterie · ` : ""}−${formatMoney(f.wages)} salaires`,
           );
         }
+        if (summary.shirtSales) {
+          const sales = summary.shirtSales;
+          toast.success(
+            `Boutique : +${formatMoney(sales.revenue)} (${sales.shirts} maillots${sales.topSeller ? `, ${sales.topSeller} en tête` : ""})`,
+          );
+        }
         if (summary.incomingOffers > 0) {
           toast.info(
             `${summary.incomingOffers} offre(s) reçue(s) pour vos joueurs — onglet Transferts`,

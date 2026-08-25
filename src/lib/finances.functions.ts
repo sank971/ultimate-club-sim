@@ -2,6 +2,7 @@
 
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { estimateWeeklyShirtSales } from "@/engine/popularity";
 
 export const getFinances = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
@@ -15,11 +16,8 @@ export const getFinances = createServerFn({ method: "GET" })
       .maybeSingle();
     if (!club) return null;
 
-    const [{ data: contracts }, { data: entries }] = await Promise.all([
-      context.supabase
-        .from("player_contracts")
-        .select("weekly_wage")
-        .eq("club_id", club.id),
+    const [{ data: contracts }, { data: entries }, { data: players }] = await Promise.all([
+      context.supabase.from("player_contracts").select("weekly_wage").eq("club_id", club.id),
       context.supabase
         .from("club_finances")
         .select("id, category, amount, description, occurred_on, created_at")
@@ -27,6 +25,11 @@ export const getFinances = createServerFn({ method: "GET" })
         .order("occurred_on", { ascending: false })
         .order("created_at", { ascending: false })
         .limit(150),
+      context.supabase
+        .from("players")
+        .select("id, first_name, last_name, popularity")
+        .eq("club_id", club.id)
+        .order("popularity", { ascending: false }),
     ]);
 
     const stadium = Array.isArray(club.stadium)
@@ -43,10 +46,16 @@ export const getFinances = createServerFn({ method: "GET" })
         reputation: club.reputation,
         supporters: club.supporters,
       },
-      gameDate:
-        (club.game_worlds as { game_date: string } | null)?.game_date ?? "2026-08-01",
+      gameDate: (club.game_worlds as { game_date: string } | null)?.game_date ?? "2026-08-01",
       stadium,
       wageBill: (contracts ?? []).reduce((sum, c) => sum + c.weekly_wage, 0),
+      boutique: {
+        ...estimateWeeklyShirtSales(
+          club.supporters,
+          (players ?? []).map((player) => player.popularity),
+        ),
+        topSellers: (players ?? []).slice(0, 5),
+      },
       entries: entries ?? [],
     };
   });
