@@ -1,4 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { animated, to, useSpring } from "@react-spring/web";
 import {
   ArrowDownRight,
   ArrowRight,
@@ -8,7 +9,8 @@ import {
   Shield,
   Users,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import { useEffect, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { ThreeMatchBall } from "@/components/ThreeMatchBall";
 import { Button } from "@/components/ui/button";
 
 const SITE_URL = "https://ultimate-club-sim.lovable.app";
@@ -430,10 +432,120 @@ function Landing() {
 }
 
 function MatchPreview() {
+  const [reducedMotion, setReducedMotion] = useState(false);
+  const [cardSpring, cardApi] = useSpring(
+    () => ({
+      from: { opacity: 0, rise: 18, rotateX: 0, rotateY: 0, lift: 0, scale: 0.985 },
+      to: { opacity: 1, rise: 0, rotateX: 0, rotateY: 0, lift: 0, scale: 1 },
+      config: { mass: 0.85, tension: 170, friction: 25, precision: 0.1 },
+    }),
+    [],
+  );
+  const [ballSpring, ballApi] = useSpring(
+    () => ({
+      x: 38,
+      y: 56,
+      height: 0,
+      rotation: 0,
+      scale: 0.9,
+      config: { mass: 0.58, tension: 165, friction: 25, precision: 0.1 },
+    }),
+    [],
+  );
+
+  useEffect(() => {
+    const preference = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const updatePreference = () => {
+      const reduced = preference.matches;
+      setReducedMotion(reduced);
+      if (reduced) {
+        cardApi.stop(true);
+        cardApi.set({ opacity: 1, rise: 0, rotateX: 0, rotateY: 0, lift: 0, scale: 1 });
+        ballApi.stop(true);
+        ballApi.set({ x: 56, y: 50, height: 0, rotation: 0, scale: 1 });
+      }
+    };
+    updatePreference();
+    preference.addEventListener("change", updatePreference);
+    return () => preference.removeEventListener("change", updatePreference);
+  }, [ballApi, cardApi]);
+
+  useEffect(() => {
+    if (reducedMotion) return;
+    let active = true;
+    const route = [
+      { x: 54, y: 48, height: 3, scale: 0.96 },
+      { x: 75, y: 46, height: 10, scale: 1.08 },
+      { x: 94, y: 50, height: 0, scale: 0.84 },
+      { x: 55, y: 52, height: 2, scale: 1 },
+    ];
+    const moveBall = async () => {
+      let step = 0;
+      while (active) {
+        const next = route[step % route.length]!;
+        const results = await Promise.all(
+          ballApi.start({
+            ...next,
+            rotation: ballSpring.rotation.get() + 240,
+            config: { mass: 0.58, tension: 165, friction: 25, precision: 0.1 },
+          }),
+        );
+        if (!active || results.some((result) => result.cancelled)) return;
+        step += 1;
+      }
+    };
+    void moveBall();
+    return () => {
+      active = false;
+      ballApi.stop();
+    };
+  }, [ballApi, ballSpring.rotation, reducedMotion]);
+
+  const handlePointerMove = (event: ReactPointerEvent<HTMLElement>) => {
+    if (event.pointerType === "touch" || reducedMotion) return;
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const x = (event.clientX - bounds.left) / bounds.width - 0.5;
+    const y = (event.clientY - bounds.top) / bounds.height - 0.5;
+    cardApi.start({
+      rotateX: -y * 5,
+      rotateY: x * 8,
+      lift: 2,
+      scale: 1.008,
+      config: { mass: 0.75, tension: 210, friction: 27, precision: 0.1 },
+    });
+  };
+
+  const handlePointerLeave = () => {
+    cardApi.start({
+      rotateX: 0,
+      rotateY: 0,
+      lift: 0,
+      scale: 1,
+      immediate: reducedMotion,
+      config: { mass: 0.75, tension: 210, friction: 27, precision: 0.1 },
+    });
+  };
+
   return (
-    <article
+    <animated.article
       aria-label="Exemple visuel d’un résumé de match simulé"
       className="matchday-showcase overflow-hidden rounded-xl border border-border bg-card shadow-2xl shadow-black/20"
+      onPointerMove={handlePointerMove}
+      onPointerLeave={handlePointerLeave}
+      style={{
+        opacity: cardSpring.opacity,
+        transform: to(
+          [
+            cardSpring.rise,
+            cardSpring.lift,
+            cardSpring.rotateX,
+            cardSpring.rotateY,
+            cardSpring.scale,
+          ],
+          (rise, lift, rotateX, rotateY, scale) =>
+            `translateY(${rise - lift}px) rotateX(${rotateX}deg) rotateY(${rotateY}deg) scale(${scale})`,
+        ),
+      }}
     >
       <div className="flex items-center justify-between border-b border-border px-4 py-4 sm:px-6">
         <div>
@@ -551,8 +663,21 @@ function MatchPreview() {
               </span>
             ))}
           </div>
-          <span aria-hidden className="matchday-ball" />
-          <span aria-hidden className="matchday-ball-flash" />
+          <animated.span
+            aria-hidden
+            className="matchday-preview-ball"
+            style={{
+              left: ballSpring.x.to((x) => `${x}%`),
+              top: ballSpring.y.to((y) => `${y}%`),
+              transform: to(
+                [ballSpring.height, ballSpring.rotation, ballSpring.scale],
+                (height, rotation, scale) =>
+                  `translate(-50%, -50%) translateZ(${26 + height}px) rotate(${rotation}deg) scale(${scale})`,
+              ),
+            }}
+          >
+            <ThreeMatchBall />
+          </animated.span>
         </div>
         <div className="mt-3 flex items-center justify-between text-[9px] text-muted-foreground">
           <span className="flex items-center gap-1.5">
@@ -565,7 +690,7 @@ function MatchPreview() {
           </span>
         </div>
       </div>
-    </article>
+    </animated.article>
   );
 }
 

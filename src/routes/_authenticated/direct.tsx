@@ -4,12 +4,14 @@
 // exactement ce qui sera enregistré.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { animated, to, useSpring } from "@react-spring/web";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { FastForward, Pause, Play, Radio, SkipForward, UserCog, X } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { ThreeMatchBall } from "@/components/ThreeMatchBall";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -364,6 +366,7 @@ function LiveMatchPage() {
         live={isLive && !(finished && displayTick >= committed)}
       />
       <MatchPitchScene
+        key={fixture.id}
         home={state.home}
         away={state.away}
         homeName={fixture.home.name}
@@ -505,6 +508,18 @@ function WeekBar({
   );
 }
 
+type ShotOutcome = "goal" | "saved" | "off-target" | "blocked";
+
+function shotOutcome(event: EngineEvent): ShotOutcome | null {
+  if (event.type === "goal" || event.type === "penalty_goal") return "goal";
+  if (event.type === "shot_saved") return "saved";
+  if (event.type === "shot_blocked") return "blocked";
+  if (event.type === "shot_off_target") return "off-target";
+  if (event.type === "penalty_missed")
+    return event.detail?.includes("arrêté") ? "saved" : "off-target";
+  return null;
+}
+
 function ScoreBoard({
   fixture,
   penalties,
@@ -593,18 +608,184 @@ function MatchPitchScene({
   possessionHome: number;
 }) {
   const lastEvent = events[events.length - 1];
-  const isHomeAttack = lastEvent ? lastEvent.clubId === homeId : possessionHome >= 50;
-  const recentShot =
-    lastEvent &&
-    (lastEvent.type === "goal" ||
-      lastEvent.type === "penalty_goal" ||
-      lastEvent.type === "penalty_missed" ||
-      lastEvent.type === "shot_saved" ||
-      lastEvent.type === "shot_off_target" ||
-      lastEvent.type === "shot_blocked");
-  const ball = recentShot
-    ? { x: isHomeAttack ? 91 : 9, y: 50 }
-    : { x: isHomeAttack ? 59 : 41, y: 50 };
+  const latestShot = lastEvent ? (shotOutcome(lastEvent) ? lastEvent : null) : null;
+  const [animatedShot, setAnimatedShot] = useState<EngineEvent | null>(null);
+  const [reducedMotion, setReducedMotion] = useState(false);
+  const [ballSprings, ballApi] = useSpring(
+    () => ({
+      x: 50,
+      y: 50,
+      height: 0,
+      rotation: 0,
+      scale: 1,
+      config: { mass: 0.65, tension: 210, friction: 28, precision: 0.1 },
+    }),
+    [],
+  );
+
+  useEffect(() => {
+    if (latestShot) setAnimatedShot(latestShot);
+  }, [latestShot]);
+
+  useEffect(() => {
+    const preference = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const updatePreference = () => setReducedMotion(preference.matches);
+    updatePreference();
+    preference.addEventListener("change", updatePreference);
+    return () => preference.removeEventListener("change", updatePreference);
+  }, []);
+
+  const isHomeAttack =
+    (animatedShot ?? lastEvent)?.clubId === homeId || (!lastEvent && possessionHome >= 50);
+  const activeShotOutcome = animatedShot ? shotOutcome(animatedShot) : null;
+  const restingShotOutcome = lastEvent ? shotOutcome(lastEvent) : null;
+  const pendingShot = latestShot !== null && latestShot !== animatedShot;
+  const outcomeEvent = animatedShot ?? (restingShotOutcome && lastEvent ? lastEvent : null);
+  const targetOutcome = outcomeEvent ? shotOutcome(outcomeEvent) : null;
+  const pointForEvent = (event: EngineEvent | null) => {
+    if (!event) return null;
+    const isHome = event.clubId === homeId;
+    const side = isHome ? home : away;
+    const player = event.playerId
+      ? placePlayers(side).find(({ player }) => player.playerId === event.playerId)
+      : null;
+    return player ? { x: isHome ? player.x : 100 - player.x, y: player.y } : null;
+  };
+  const attackStart = isHomeAttack ? 63 : 37;
+  const shooterPoint = (outcomeEvent && pointForEvent(outcomeEvent)) ?? { x: attackStart, y: 50 };
+  const keeperSide = isHomeAttack ? away : home;
+  const keeperPosition = placePlayers(keeperSide).find(({ player }) => player.slot === "GK");
+  const keeperPoint = keeperPosition
+    ? {
+        x: isHomeAttack ? 100 - keeperPosition.x : keeperPosition.x,
+        y: keeperPosition.y,
+      }
+    : { x: isHomeAttack ? 97 : 3, y: 50 };
+  const blockerPoint = outcomeEvent?.secondaryPlayerId
+    ? pointForEvent({
+        ...outcomeEvent,
+        clubId: isHomeAttack ? away.clubId : home.clubId,
+        playerId: outcomeEvent.secondaryPlayerId,
+      })
+    : null;
+  const blockerX = blockerPoint?.x;
+  const blockerY = blockerPoint?.y;
+  const missSide =
+    [...(outcomeEvent?.playerId ?? "")].reduce(
+      (sum, character) => sum + character.charCodeAt(0),
+      0,
+    ) %
+      2 ===
+    0;
+  const targetPoint = (() => {
+    if (targetOutcome === "goal") return { x: isHomeAttack ? 99 : 1, y: 50 };
+    if (targetOutcome === "saved") return keeperPoint;
+    if (targetOutcome === "off-target")
+      return { x: isHomeAttack ? 102 : -2, y: missSide ? 34 : 66 };
+    if (targetOutcome === "blocked") {
+      const hitPoint = blockerPoint ?? { x: isHomeAttack ? 78 : 22, y: 50 };
+      return {
+        x: isHomeAttack ? Math.max(2, hitPoint.x - 6) : Math.min(98, hitPoint.x + 6),
+        y: hitPoint.y + (missSide ? -3 : 3),
+      };
+    }
+    if (lastEvent) return pointForEvent(lastEvent) ?? { x: attackStart, y: 50 };
+    return { x: 50, y: 50 };
+  })();
+  const shotKey = animatedShot
+    ? `${animatedShot.tick ?? animatedShot.minute}-${animatedShot.type}-${animatedShot.playerId ?? ""}-${animatedShot.detail ?? ""}`
+    : "live";
+  useEffect(() => {
+    if (pendingShot) return;
+
+    let active = true;
+    const flightConfig = {
+      mass: 0.65,
+      tension: 210,
+      friction: 28,
+      precision: 0.1,
+      immediate: reducedMotion,
+    };
+
+    if (activeShotOutcome) {
+      const spin = ballSprings.rotation.get();
+      const flight = ballApi.start({
+        to: async (next) => {
+          await next({
+            x: shooterPoint.x,
+            y: shooterPoint.y,
+            height: 5,
+            rotation: spin + 220,
+            scale: 1.08,
+            config: flightConfig,
+          });
+          if (activeShotOutcome === "blocked" && blockerX !== undefined && blockerY !== undefined) {
+            await next({
+              x: blockerX,
+              y: blockerY,
+              height: 11,
+              rotation: spin + 540,
+              scale: 1.14,
+              config: { ...flightConfig, mass: 0.45, tension: 260 },
+            });
+          }
+          await next({
+            x: targetPoint.x,
+            y: targetPoint.y,
+            height: activeShotOutcome === "goal" ? 0 : activeShotOutcome === "off-target" ? 8 : 3,
+            rotation: spin + (activeShotOutcome === "blocked" ? 820 : 720),
+            scale: activeShotOutcome === "goal" ? 0.84 : 0.92,
+            config: flightConfig,
+          });
+          await next({
+            x: targetPoint.x,
+            y: targetPoint.y,
+            height: 0,
+            rotation: spin + (activeShotOutcome === "blocked" ? 880 : 780),
+            scale: 1,
+            config: { ...flightConfig, mass: 0.45, tension: 240 },
+          });
+        },
+        immediate: reducedMotion,
+      });
+      void Promise.all(flight).then((results) => {
+        if (
+          !active ||
+          results.some((result) => result.finished === false || result.cancelled === true)
+        )
+          return;
+        setAnimatedShot((current) => (current === animatedShot ? null : current));
+      });
+      return () => {
+        active = false;
+      };
+    }
+
+    void ballApi.start({
+      x: targetPoint.x,
+      y: targetPoint.y,
+      height: 0,
+      scale: 1,
+      config: flightConfig,
+      immediate: reducedMotion,
+    });
+    return () => {
+      active = false;
+    };
+  }, [
+    activeShotOutcome,
+    animatedShot,
+    ballApi,
+    ballSprings.rotation,
+    blockerX,
+    blockerY,
+    pendingShot,
+    reducedMotion,
+    shooterPoint.x,
+    shooterPoint.y,
+    targetPoint.x,
+    targetPoint.y,
+  ]);
   const phaseLabel =
     phase === "ready"
       ? "Avant-match"
@@ -663,8 +844,18 @@ function MatchPitchScene({
               <span className="matchday-pitch-center-spot" />
               <span className="matchday-pitch-box matchday-pitch-box--left" />
               <span className="matchday-pitch-box matchday-pitch-box--right" />
-              <span className="matchday-pitch-goal matchday-pitch-goal--left" />
-              <span className="matchday-pitch-goal matchday-pitch-goal--right" />
+              <span
+                key={`left-${shotKey}`}
+                className={`matchday-pitch-goal matchday-pitch-goal--left ${
+                  activeShotOutcome === "goal" && !isHomeAttack ? "matchday-pitch-goal--scored" : ""
+                }`}
+              />
+              <span
+                key={`right-${shotKey}`}
+                className={`matchday-pitch-goal matchday-pitch-goal--right ${
+                  activeShotOutcome === "goal" && isHomeAttack ? "matchday-pitch-goal--scored" : ""
+                }`}
+              />
             </div>
             {[home, away].flatMap((side, sideIndex) =>
               placePlayers(side).map(({ player, x, y }, index) => {
@@ -694,18 +885,31 @@ function MatchPitchScene({
                 );
               }),
             )}
-            <span
+            <animated.span
               aria-hidden
-              className="matchday-live-ball"
-              style={{ left: `${ball.x}%`, top: `${ball.y}%` }}
+              className={`matchday-live-ball ${
+                activeShotOutcome
+                  ? `matchday-live-ball--flight matchday-live-ball--${activeShotOutcome}`
+                  : ""
+              }`}
+              style={{
+                left: ballSprings.x.to((x) => `${x}%`),
+                top: ballSprings.y.to((y) => `${y}%`),
+                transform: to(
+                  [ballSprings.height, ballSprings.rotation, ballSprings.scale],
+                  (height, rotation, scale) =>
+                    `translate(-50%, -50%) translateZ(${26 + height}px) rotate(${rotation}deg) scale(${scale})`,
+                ),
+              }}
             >
-              ⚽
-            </span>
-            {recentShot && (
+              <ThreeMatchBall />
+            </animated.span>
+            {activeShotOutcome && (
               <span
+                key={`pulse-${shotKey}`}
                 aria-hidden
-                className="matchday-live-shot-pulse"
-                style={{ left: `${ball.x}%`, top: `${ball.y}%` }}
+                className={`matchday-live-shot-pulse matchday-live-shot-pulse--${activeShotOutcome}`}
+                style={{ left: `${targetPoint.x}%`, top: `${targetPoint.y}%` }}
               />
             )}
           </div>

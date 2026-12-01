@@ -7,6 +7,20 @@
       "sourceType": "github",
       "skillPath": "skills/game-engine/SKILL.md",
       "computedHash": "22e5e2b6e9fcce8f3e19b439bca37351c4ea054183a9421427e5bb38e6726748"
+    },
+    "react-spring-physics": {
+      "source": "freshtechbro/claudedesignskills",
+      "commit": "1da73febff0c3e1dfefc07f8a5ef8f7d1dfdb6cd",
+      "sourceType": "github",
+      "skillPath": ".claude/skills/react-spring-physics/SKILL.md",
+      "computedHash": "62fefe6d8415029918493525a1ae26eefcb581a7e6a50a7d0cfc0049383f6f33"
+    },
+    "threejs-aaa-graphics-builder": {
+      "source": "majidmanzarpour/threejs-game-skills",
+      "commit": "8cbda8bbfeb9b47b4c683bc32edb9bf04e3e16e2",
+      "sourceType": "github",
+      "skillPath": "skills/threejs-aaa-graphics-builder/SKILL.md",
+      "computedHash": "471efa220149fa2719a3507bfcad23c34e701cda81b68976385b818dd8cf42ad"
     }
   }
 }

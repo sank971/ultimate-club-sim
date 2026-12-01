@@ -11,7 +11,8 @@ export const Route = createFileRoute("/auth")({
       { title: "Connexion ou inscription | Matchday" },
       {
         name: "description",
-        content: "Connectez-vous ou créez un compte Matchday pour démarrer votre carrière de manager.",
+        content:
+          "Connectez-vous ou créez un compte Matchday pour démarrer votre carrière de manager.",
       },
       { name: "robots", content: "noindex,nofollow" },
     ],
@@ -29,21 +30,14 @@ function AuthPage() {
   const [message, setMessage] = useState<string | null>(null);
 
   useEffect(() => {
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((event) => {
-      if (event === "SIGNED_IN") navigate({ to: "/onboarding" });
-    });
-
     let active = true;
     void supabase.auth.getUser().then(({ data, error }) => {
       if (!active || error || !data.user) return;
-      navigate({ to: "/onboarding" });
+      navigate({ to: "/club" });
     });
 
     return () => {
       active = false;
-      subscription.unsubscribe();
     };
   }, [navigate]);
 

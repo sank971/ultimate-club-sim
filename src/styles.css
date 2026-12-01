@@ -262,21 +262,15 @@
 
 .matchday-showcase {
   position: relative;
-  transform: rotateY(-7deg) rotateX(2.5deg);
   transform-style: preserve-3d;
-  animation:
-    matchday-console-enter 900ms cubic-bezier(0.2, 0.75, 0.25, 1) both,
-    matchday-console-float 7s ease-in-out 900ms infinite;
-  transition:
-    transform 500ms cubic-bezier(0.2, 0.75, 0.25, 1),
-    box-shadow 500ms ease;
+  will-change: transform, opacity;
+  transition: box-shadow 500ms ease;
   box-shadow:
     0 38px 90px -38px rgb(0 0 0 / 0.85),
     0 0 55px -32px oklch(0.7 0.16 148 / 55%);
 }
 
 .matchday-showcase:hover {
-  transform: rotateY(-1deg) rotateX(0deg) translateY(-4px);
   box-shadow:
     0 48px 100px -38px rgb(0 0 0 / 0.9),
     0 0 75px -28px oklch(0.7 0.16 148 / 70%);
@@ -398,34 +392,14 @@
   animation: matchday-opponent-pulse 3.4s ease-in-out infinite;
 }
 
-.matchday-ball {
+.matchday-preview-ball {
   position: absolute;
-  z-index: 3;
-  top: 52%;
-  left: 40%;
-  width: 0.62rem;
-  height: 0.62rem;
-  border: 2px solid rgb(19 34 22 / 85%);
-  border-radius: 50%;
-  background: #f5f2d8;
-  box-shadow:
-    0 0 0 3px rgb(245 242 216 / 14%),
-    0 0 12px rgb(245 242 216 / 80%);
-  animation: matchday-ball-flight 4.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
-  will-change: translate, opacity;
-}
-
-.matchday-ball-flash {
-  position: absolute;
-  z-index: 2;
-  top: 43%;
-  left: 82%;
-  width: 1.1rem;
-  height: 1.1rem;
-  border: 1px solid rgb(245 242 216 / 85%);
-  border-radius: 50%;
-  opacity: 0;
-  animation: matchday-ball-impact 4.2s ease-out infinite;
+  z-index: 4;
+  display: block;
+  width: clamp(1.1rem, 3vw, 1.6rem);
+  aspect-ratio: 1;
+  filter: drop-shadow(0 3px 4px rgb(0 0 0 / 80%));
+  will-change: left, top, transform;
 }
 
 .matchday-feature-card {
@@ -471,29 +445,6 @@
   to {
     opacity: 1;
     transform: translate3d(4%, -3%, 0) scale(1.08);
-  }
-}
-
-@keyframes matchday-console-enter {
-  from {
-    opacity: 0;
-    translate: 0 30px;
-    scale: 0.96;
-  }
-  to {
-    opacity: 1;
-    translate: 0 0;
-    scale: 1;
-  }
-}
-
-@keyframes matchday-console-float {
-  0%,
-  100% {
-    translate: 0 0;
-  }
-  50% {
-    translate: 0 -7px;
   }
 }
 
@@ -543,60 +494,7 @@
   }
 }
 
-@keyframes matchday-ball-flight {
-  0%,
-  8% {
-    opacity: 0;
-    translate: 0 0;
-    scale: 0.6;
-  }
-  14% {
-    opacity: 1;
-  }
-  67% {
-    opacity: 1;
-    translate: 72px -24px;
-    scale: 1;
-  }
-  80% {
-    opacity: 1;
-    translate: 128px -2px;
-    scale: 1.2;
-  }
-  94%,
-  100% {
-    opacity: 0;
-    translate: 142px 2px;
-    scale: 0.55;
-  }
-}
-
-@keyframes matchday-ball-impact {
-  0%,
-  79%,
-  100% {
-    opacity: 0;
-    transform: scale(0.5);
-  }
-  84% {
-    opacity: 0.8;
-    transform: scale(1.4);
-  }
-  94% {
-    opacity: 0;
-    transform: scale(2.2);
-  }
-}
-
 @media (max-width: 767px) {
-  .matchday-showcase {
-    transform: none;
-  }
-
-  .matchday-showcase:hover {
-    transform: translateY(-2px);
-  }
-
   .matchday-pitch-surface {
     transform: rotateX(10deg) scale(1.03);
   }
@@ -668,7 +566,7 @@
 .matchday-pitch-plane {
   position: absolute;
   inset: -2% 2% 4%;
-  overflow: hidden;
+  overflow: visible;
   border: 1px solid rgb(226 245 223 / 35%);
   border-radius: 0.65rem;
   background: linear-gradient(180deg, rgb(174 225 145 / 6%), transparent 50%), oklch(0.34 0.09 150);
@@ -759,17 +657,28 @@
   bottom: 40%;
   width: 2.8%;
   border: 1px solid rgb(244 250 231 / 65%);
-  background: rgb(244 250 231 / 8%);
+  background:
+    repeating-linear-gradient(90deg, transparent 0 4px, rgb(244 250 231 / 24%) 4px 5px),
+    rgb(244 250 231 / 8%);
+  transition:
+    background-color 200ms ease,
+    filter 200ms ease;
 }
 
 .matchday-pitch-goal--left {
   left: 0;
   border-left: 0;
+  transform-origin: right center;
 }
 
 .matchday-pitch-goal--right {
   right: 0;
   border-right: 0;
+  transform-origin: left center;
+}
+
+.matchday-pitch-goal--scored {
+  animation: matchday-goal-net-ripple 850ms ease-out both;
 }
 
 .matchday-live-player {
@@ -836,14 +745,48 @@
 .matchday-live-ball {
   position: absolute;
   z-index: 5;
-  transform: translate(-50%, -50%) translateZ(26px);
-  font-size: clamp(0.85rem, 2vw, 1.35rem);
-  line-height: 1;
+  display: block;
+  width: clamp(1.35rem, 3vw, 2rem);
+  aspect-ratio: 1;
   filter: drop-shadow(0 3px 4px rgb(0 0 0 / 80%));
-  transition:
-    left 650ms cubic-bezier(0.2, 0.75, 0.25, 1),
-    top 650ms cubic-bezier(0.2, 0.75, 0.25, 1);
-  animation: matchday-live-ball-bob 850ms ease-in-out infinite alternate;
+  will-change: left, top, transform;
+}
+
+.matchday-live-ball-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.matchday-live-ball-fallback {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  place-items: center;
+  font-size: 1.25rem;
+  line-height: 1;
+}
+
+.matchday-live-ball--flight::after {
+  position: absolute;
+  top: 50%;
+  right: 70%;
+  width: 1.8rem;
+  height: 0.2rem;
+  border-radius: 9999px;
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 88%));
+  content: "";
+  filter: blur(1px);
+  opacity: 0.8;
+  transform: translateY(-50%);
+}
+
+.matchday-live-ball--off-target::after {
+  background: linear-gradient(90deg, transparent, rgb(255 190 96 / 90%));
+}
+
+.matchday-live-ball--blocked::after {
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 65%));
 }
 
 .matchday-live-shot-pulse {
@@ -859,6 +802,35 @@
     0 0 20px rgb(255 255 255 / 65%);
   transform: translate(-50%, -50%);
   animation: matchday-shot-impact 900ms ease-out both;
+}
+
+.matchday-live-shot-pulse--goal {
+  border-color: rgb(255 229 133 / 95%);
+  background: rgb(255 203 71 / 22%);
+  box-shadow:
+    0 0 0 5px rgb(255 220 107 / 18%),
+    0 0 24px rgb(255 203 71 / 90%);
+}
+
+.matchday-live-shot-pulse--saved {
+  border-color: rgb(151 220 255 / 95%);
+  box-shadow:
+    0 0 0 5px rgb(151 220 255 / 18%),
+    0 0 22px rgb(91 183 255 / 85%);
+}
+
+.matchday-live-shot-pulse--off-target {
+  border-color: rgb(255 174 124 / 95%);
+  box-shadow:
+    0 0 0 5px rgb(255 174 124 / 14%),
+    0 0 22px rgb(255 109 75 / 75%);
+}
+
+.matchday-live-shot-pulse--blocked {
+  border-color: rgb(210 235 255 / 90%);
+  box-shadow:
+    0 0 0 5px rgb(210 235 255 / 12%),
+    0 0 18px rgb(210 235 255 / 60%);
 }
 
 .matchday-live-scene-dot {
@@ -880,17 +852,6 @@
   }
 }
 
-@keyframes matchday-live-ball-bob {
-  from {
-    translate: 0 0;
-    rotate: -8deg;
-  }
-  to {
-    translate: 4px -6px;
-    rotate: 8deg;
-  }
-}
-
 @keyframes matchday-shot-impact {
   from {
     opacity: 0.9;
@@ -899,6 +860,26 @@
   to {
     opacity: 0;
     scale: 2.3;
+  }
+}
+
+@keyframes matchday-goal-net-ripple {
+  0%,
+  100% {
+    filter: brightness(1);
+    transform: scaleX(1);
+  }
+  22% {
+    filter: brightness(2.4);
+    transform: scaleX(0.55);
+  }
+  48% {
+    filter: brightness(1.8);
+    transform: scaleX(1.18);
+  }
+  72% {
+    filter: brightness(1.4);
+    transform: scaleX(0.82);
   }
 }
 
@@ -941,13 +922,11 @@
   }
 
   .matchday-showcase {
-    transform: none;
-    translate: none;
-    scale: 1;
+    opacity: 1 !important;
+    transform: none !important;
   }
 
   .matchday-live-player,
-  .matchday-live-ball,
   .matchday-live-scene-dot {
     animation: none !important;
   }
