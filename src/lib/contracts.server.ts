@@ -353,7 +353,7 @@ export async function proposeContract(
     [
       admin
         .from("clubs")
-        .select("id, name, balance, transfer_budget")
+        .select("id, name, balance, transfer_budget, manager_id")
         .eq("id", offer.to_club_id)
         .single(),
       admin
@@ -377,6 +377,7 @@ export async function proposeContract(
   );
   if (!seller || !buyer || !player) throw new Error("Transfert introuvable");
   if (player.club_id !== seller.id) throw new Error("Ce joueur n'appartient plus au club vendeur");
+  if (seller.manager_id) throw new Error("Ce joueur appartient au club d'un autre manager : vente impossible sans son accord.");
   if (offer.amount > buyer.transfer_budget) {
     throw new Error("Budget transferts insuffisant pour finaliser ce transfert");
   }

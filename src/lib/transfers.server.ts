@@ -271,10 +271,13 @@ export async function submitOffer(
 
   const { data: sellerClub } = await admin
     .from("clubs")
-    .select("id, name, balance, transfer_budget, ai_profile")
+    .select("id, name, balance, transfer_budget, ai_profile, manager_id")
     .eq("id", player.club_id)
     .single();
   if (!sellerClub) throw new Error("Club vendeur introuvable");
+  if (sellerClub.manager_id) {
+    throw new Error("Ce joueur appartient au club d'un autre manager : vente impossible sans son accord.");
+  }
 
   const { data: contract } = await admin
     .from("player_contracts")
@@ -372,10 +375,11 @@ export async function answerCounter(
     .single();
   const { data: sellerClub } = await admin
     .from("clubs")
-    .select("id, name, balance, transfer_budget, ai_profile")
+    .select("id, name, balance, transfer_budget, ai_profile, manager_id")
     .eq("id", offer.to_club_id)
     .single();
   if (!player || !sellerClub) throw new Error("Joueur ou club introuvable");
+  if (sellerClub.manager_id) throw new Error("Ce joueur appartient au club d'un autre manager : vente impossible sans son accord.");
 
   const playerName = `${player.first_name} ${player.last_name}`;
 
@@ -460,7 +464,7 @@ export async function counterTransferOffer(
       .single(),
     admin
       .from("clubs")
-      .select("id, name, balance, transfer_budget, ai_profile")
+      .select("id, name, balance, transfer_budget, ai_profile, manager_id")
       .eq("id", offer.to_club_id)
       .single(),
     admin
@@ -470,6 +474,7 @@ export async function counterTransferOffer(
       .maybeSingle(),
   ]);
   if (!player || !sellerClub) throw new Error("Joueur ou club vendeur introuvable");
+  if (sellerClub.manager_id) throw new Error("Ce joueur appartient au club d'un autre manager : vente impossible sans son accord.");
   if (player.world_id !== buyerClub.world_id || player.club_id !== sellerClub.id) {
     throw new Error("Le joueur n'appartient plus au club vendeur");
   }
