@@ -1530,7 +1530,8 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
-      [_ in never]: never
+      my_club_ids: { Args: never; Returns: string[] }
+      my_world_ids: { Args: never; Returns: string[] }
     }
     Enums: {
       [_ in never]: never
