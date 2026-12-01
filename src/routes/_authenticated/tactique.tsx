@@ -420,7 +420,7 @@ function TacticsEditor({
         <div className="flex items-center gap-2">
           <span className="text-xs font-medium text-muted-foreground">Capitaine</span>
           <Select
-            value={captainId || undefined}
+            value={captainId ?? ""}
             onValueChange={(id) => {
               setCaptainId(id);
               setDirty(true);
