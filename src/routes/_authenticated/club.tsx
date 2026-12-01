@@ -337,7 +337,7 @@ function ClubDashboard() {
                     {(nextMatch.away as { name: string } | null)?.name}
                   </span>
                 </div>
-                {overview.nextOpponent && <OpponentLineup opponent={overview.nextOpponent} />}
+                {overview?.nextOpponent && <OpponentLineup opponent={overview?.nextOpponent} />}
               </>
             ) : (
               <p className="text-sm text-muted-foreground">Plus de match programmé cette saison.</p>
@@ -520,7 +520,7 @@ function StandingsSlider({
               ) : (
                 <div className="divide-y divide-border">
                   <p className="px-4 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                    {cup.roundLabels[latestCupRound] ?? `Tour ${latestCupRound}`}
+                    {(latestCupRound != null ? cup.roundLabels[latestCupRound] : undefined) ?? `Tour ${latestCupRound}`}
                   </p>
                   {cupMatches.map((match) => (
                     <CompactCupMatch key={match.id} match={match} clubId={clubId} />
@@ -610,7 +610,7 @@ function CompetitionSlide({
   children,
 }: {
   title: string;
-  subtitle?: string;
+  subtitle?: string | undefined;
   children: ReactNode;
 }) {
   return (
