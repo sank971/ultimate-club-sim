@@ -363,6 +363,21 @@ function LiveMatchPage() {
         progress={state.totalTicks > 0 ? displayTick / state.totalTicks : 0}
         live={isLive && !(finished && displayTick >= committed)}
       />
+      <MatchPitchScene
+        home={state.home}
+        away={state.away}
+        homeName={fixture.home.name}
+        awayName={fixture.away.name}
+        homeColor={fixture.home.color}
+        awayColor={fixture.away.color}
+        homeId={fixture.home.id}
+        userSide={userSide}
+        events={events}
+        tick={displayTick}
+        halfTimeTick={halfTimeTick}
+        phase={view.status}
+        possessionHome={state.possessionHome}
+      />
 
       {view.status === "ready" ? (
         <PreMatch
@@ -508,7 +523,11 @@ function ScoreBoard({
   live: boolean;
 }) {
   return (
-    <Card className="mb-6 animate-in-up overflow-hidden border-border bg-card/70">
+    <Card
+      className={`matchday-live-score mb-6 animate-in-up overflow-hidden border-border bg-card/70 ${
+        live ? "matchday-live-score--active" : ""
+      }`}
+    >
       <CardContent className="py-5">
         <p className="mb-3 text-center font-mono text-[11px] tracking-[0.25em] text-muted-foreground">
           {fixture.competition.toUpperCase()} · {fixture.roundLabel.toUpperCase()}
@@ -541,6 +560,187 @@ function ScoreBoard({
         </div>
       </CardContent>
     </Card>
+  );
+}
+
+function MatchPitchScene({
+  home,
+  away,
+  homeName,
+  awayName,
+  homeColor,
+  awayColor,
+  homeId,
+  userSide,
+  events,
+  tick,
+  halfTimeTick,
+  phase,
+  possessionHome,
+}: {
+  home: LiveSideState;
+  away: LiveSideState;
+  homeName: string;
+  awayName: string;
+  homeColor: string;
+  awayColor: string;
+  homeId: string;
+  userSide: "home" | "away";
+  events: EngineEvent[];
+  tick: number;
+  halfTimeTick: number;
+  phase: "ready" | "live" | "finished";
+  possessionHome: number;
+}) {
+  const lastEvent = events[events.length - 1];
+  const isHomeAttack = lastEvent ? lastEvent.clubId === homeId : possessionHome >= 50;
+  const recentShot =
+    lastEvent &&
+    (lastEvent.type === "goal" ||
+      lastEvent.type === "penalty_goal" ||
+      lastEvent.type === "penalty_missed" ||
+      lastEvent.type === "shot_saved" ||
+      lastEvent.type === "shot_off_target" ||
+      lastEvent.type === "shot_blocked");
+  const ball = recentShot
+    ? { x: isHomeAttack ? 91 : 9, y: 50 }
+    : { x: isHomeAttack ? 59 : 41, y: 50 };
+  const phaseLabel =
+    phase === "ready"
+      ? "Avant-match"
+      : phase === "finished"
+        ? "Coup de sifflet final"
+        : "En direct";
+  const phaseDetail = lastEvent
+    ? `${tickLabel(lastEvent.tick ?? lastEvent.minute, halfTimeTick)} · ${lastEvent.detail ?? "Temps fort"}`
+    : phase === "ready"
+      ? "Les deux équipes prennent place sur le terrain."
+      : "La rencontre vient de commencer.";
+
+  return (
+    <section
+      aria-label="Vue tactique animée du match"
+      className="matchday-live-scene mb-6 overflow-hidden rounded-xl border border-border bg-card/70"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3 sm:px-5">
+        <div>
+          <p className="font-mono text-[10px] font-semibold tracking-[0.2em] text-accent">
+            VUE TACTIQUE 3D
+          </p>
+          <p className="mt-1 text-xs text-muted-foreground">{phaseDetail}</p>
+        </div>
+        <span
+          className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 font-mono text-[10px] uppercase tracking-wider ${
+            phase === "live"
+              ? "border-destructive/30 bg-destructive/10 text-destructive"
+              : "border-border bg-secondary/60 text-muted-foreground"
+          }`}
+        >
+          <span
+            className={
+              phase === "live"
+                ? "matchday-live-scene-dot"
+                : "size-1.5 rounded-full bg-muted-foreground"
+            }
+          />
+          {phaseLabel} {phase !== "ready" && `· ${tickLabel(tick, halfTimeTick)}`}
+        </span>
+      </div>
+
+      <div className="matchday-stadium">
+        <div className="matchday-stadium-lights" aria-hidden />
+        <div
+          className="matchday-pitch-camera"
+          role="img"
+          aria-label={`Terrain en perspective : ${homeName} contre ${awayName}. Formations ${home.tactic.formation} et ${away.tactic.formation}.`}
+        >
+          <div className="matchday-pitch-plane">
+            <div className="matchday-pitch-stripes" aria-hidden />
+            <div className="matchday-pitch-markings" aria-hidden>
+              <span className="matchday-pitch-outline" />
+              <span className="matchday-pitch-halfway" />
+              <span className="matchday-pitch-center-circle" />
+              <span className="matchday-pitch-center-spot" />
+              <span className="matchday-pitch-box matchday-pitch-box--left" />
+              <span className="matchday-pitch-box matchday-pitch-box--right" />
+              <span className="matchday-pitch-goal matchday-pitch-goal--left" />
+              <span className="matchday-pitch-goal matchday-pitch-goal--right" />
+            </div>
+            {[home, away].flatMap((side, sideIndex) =>
+              placePlayers(side).map(({ player, x, y }, index) => {
+                const isHome = sideIndex === 0;
+                const color = isHome ? homeColor : awayColor;
+                const isManager =
+                  (isHome && userSide === "home") || (!isHome && userSide === "away");
+                return (
+                  <span
+                    key={player.playerId}
+                    title={`${player.name} · ${player.slot} · condition ${Math.round(player.condition)} %`}
+                    aria-hidden
+                    className={`matchday-live-player ${isManager ? "matchday-live-player--manager" : ""}`}
+                    style={{
+                      left: `${isHome ? x : 100 - x}%`,
+                      top: `${y}%`,
+                      animationDelay: `${(index + sideIndex * 3) * 55}ms`,
+                    }}
+                  >
+                    <span className="matchday-live-shirt" style={{ backgroundColor: color }}>
+                      {player.slot}
+                    </span>
+                    <span className="matchday-live-player-name">
+                      {player.name.split(" ").slice(-1)[0]}
+                    </span>
+                  </span>
+                );
+              }),
+            )}
+            <span
+              aria-hidden
+              className="matchday-live-ball"
+              style={{ left: `${ball.x}%`, top: `${ball.y}%` }}
+            >
+              ⚽
+            </span>
+            {recentShot && (
+              <span
+                aria-hidden
+                className="matchday-live-shot-pulse"
+                style={{ left: `${ball.x}%`, top: `${ball.y}%` }}
+              />
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3 text-xs sm:px-5">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="size-2.5 shrink-0 rounded-sm" style={{ backgroundColor: homeColor }} />
+          <span
+            className={
+              userSide === "home"
+                ? "truncate font-semibold text-foreground"
+                : "truncate text-muted-foreground"
+            }
+          >
+            {homeName}
+          </span>
+          <span className="px-1 text-muted-foreground">—</span>
+          <span
+            className={
+              userSide === "away"
+                ? "truncate font-semibold text-foreground"
+                : "truncate text-muted-foreground"
+            }
+          >
+            {awayName}
+          </span>
+          <span className="size-2.5 shrink-0 rounded-sm" style={{ backgroundColor: awayColor }} />
+        </div>
+        <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+          {home.tactic.formation} · {away.tactic.formation}
+        </span>
+      </div>
+    </section>
   );
 }
 
