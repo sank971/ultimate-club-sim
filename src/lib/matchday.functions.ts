@@ -4,6 +4,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { simulateNextMatchday } from "./matchday.server";
+import { cupRoundCount, cupRoundLabels } from "./cup.server";
 import {
   computeGroupStandings,
   CONTINENTAL_ROUND_LABELS,
@@ -26,16 +27,19 @@ export const getSeasonOverview = createServerFn({ method: "GET" })
   .handler(async ({ context }) => {
     const { data: club } = await context.supabase
       .from("clubs")
-      .select("id, world_id")
+      .select("id, world_id, competition_id")
       .eq("manager_id", context.userId)
       .maybeSingle();
     if (!club) return null;
 
+    // Championnat de la division du club géré (Élite ou National).
     const { data: seasonRows } = await context.supabase
       .from("seasons")
-      .select("id, label, current_matchday, status, competition:competitions!inner(type, name)")
+      .select(
+        "id, label, current_matchday, status, competition:competitions!inner(type, name, level)",
+      )
       .eq("world_id", club.world_id)
-      .eq("competition.type", "league")
+      .eq("competition_id", club.competition_id)
       .order("started_on", { ascending: false })
       .limit(1);
     const season = seasonRows?.[0];
@@ -169,13 +173,6 @@ export const getClubCalendar = createServerFn({ method: "GET" })
     return { clubId: club.id, seasonLabel, matches: matches ?? [] };
   });
 
-const CUP_ROUND_LABELS: Record<number, string> = {
-  1: "8es de finale",
-  2: "Quarts de finale",
-  3: "Demi-finales",
-  4: "Finale",
-};
-
 export const getCupOverview = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
@@ -220,12 +217,15 @@ export const getCupOverview = createServerFn({ method: "GET" })
       })
       .filter((id): id is string => !!id);
 
-    const winnerId = maxPlayedRound === 4 && aliveIds.length === 1 ? aliveIds[0]! : null;
+    // 4 tours pour 16 clubs, 5 pour 32 : déduit du premier tour.
+    const firstRoundMatches = (matches ?? []).filter((m) => m.matchday === 1).length;
+    const totalRounds = firstRoundMatches > 0 ? cupRoundCount(firstRoundMatches * 2) : 4;
+    const winnerId = maxPlayedRound === totalRounds && aliveIds.length === 1 ? aliveIds[0]! : null;
 
     return {
       season: { id: cupSeason.id, label: cupSeason.label, status: cupSeason.status },
       clubId: club.id,
-      roundLabels: CUP_ROUND_LABELS,
+      roundLabels: cupRoundLabels(totalRounds),
       matches: matches ?? [],
       aliveIds,
       winnerId,
@@ -358,12 +358,17 @@ export const getSquad = createServerFn({ method: "GET" })
   .handler(async ({ context }) => {
     const { data: club } = await context.supabase
       .from("clubs")
-      .select("id, game_worlds(game_date)")
+      .select("id, world_id, game_worlds(game_date)")
       .eq("manager_id", context.userId)
       .maybeSingle();
     if (!club) return null;
 
-    const [{ data: players }, { data: contracts }, { data: injuries }] = await Promise.all([
+    const [
+      { data: players },
+      { data: contracts },
+      { data: injuries },
+      { data: seasonRows, error: seasonsError },
+    ] = await Promise.all([
       context.supabase
         .from("players")
         .select("*, attrs:player_attributes(*), hidden:player_hidden_attributes(potential)")
@@ -376,17 +381,102 @@ export const getSquad = createServerFn({ method: "GET" })
       context.supabase
         .from("player_injuries")
         .select("player_id, type, severity, return_date")
+        .gt(
+          "return_date",
+          (club.game_worlds as { game_date: string } | null)?.game_date ?? "1900-01-01",
+        )
         .in(
           "player_id",
           (await context.supabase.from("players").select("id").eq("club_id", club.id)).data?.map(
             (p) => p.id,
           ) ?? ["00000000-0000-0000-0000-000000000000"],
         ),
+      context.supabase
+        .from("seasons")
+        .select("id, label")
+        .eq("world_id", club.world_id)
+        .order("started_on", { ascending: false }),
     ]);
+    if (seasonsError) throw new Error(`Saisons du monde: ${seasonsError.message}`);
+
+    const currentSeasonLabel = seasonRows?.[0]?.label;
+    const currentSeasonIds =
+      seasonRows
+        ?.filter((season) => season.label === currentSeasonLabel)
+        .map((season) => season.id) ?? [];
+    let matchStats: {
+      player_id: string;
+      minutes: number;
+      rating: number | null;
+      goals: number;
+      assists: number;
+    }[] = [];
+
+    if (currentSeasonIds.length > 0) {
+      const { data: playedMatches, error: matchesError } = await context.supabase
+        .from("matches")
+        .select("id")
+        .in("season_id", currentSeasonIds)
+        .eq("status", "played")
+        .or(`home_club_id.eq.${club.id},away_club_id.eq.${club.id}`);
+      if (matchesError) throw new Error(`Matchs joués: ${matchesError.message}`);
+
+      const matchIds = (playedMatches ?? []).map((match) => match.id);
+      if (matchIds.length > 0) {
+        const { data, error: statsError } = await context.supabase
+          .from("match_players")
+          .select("player_id, minutes, rating, goals, assists")
+          .eq("club_id", club.id)
+          .in("match_id", matchIds);
+        if (statsError) throw new Error(`Statistiques des joueurs: ${statsError.message}`);
+        matchStats = data ?? [];
+      }
+    }
+
+    const statsByPlayer = new Map<
+      string,
+      {
+        appearances: number;
+        goals: number;
+        assists: number;
+        ratingTotal: number;
+        ratedMatches: number;
+      }
+    >();
+    for (const row of matchStats) {
+      if (row.minutes <= 0) continue;
+      const stats = statsByPlayer.get(row.player_id) ?? {
+        appearances: 0,
+        goals: 0,
+        assists: 0,
+        ratingTotal: 0,
+        ratedMatches: 0,
+      };
+      stats.appearances += 1;
+      stats.goals += row.goals;
+      stats.assists += row.assists;
+      if (row.rating !== null) {
+        stats.ratingTotal += row.rating;
+        stats.ratedMatches += 1;
+      }
+      statsByPlayer.set(row.player_id, stats);
+    }
 
     return {
       gameDate: (club.game_worlds as { game_date: string } | null)?.game_date ?? null,
-      players: players ?? [],
+      players: (players ?? []).map((player) => {
+        const stats = statsByPlayer.get(player.id);
+        return {
+          ...player,
+          stats: {
+            appearances: stats?.appearances ?? 0,
+            goals: stats?.goals ?? 0,
+            assists: stats?.assists ?? 0,
+            averageRating:
+              stats && stats.ratedMatches > 0 ? stats.ratingTotal / stats.ratedMatches : null,
+          },
+        };
+      }),
       contracts: contracts ?? [],
       injuries: injuries ?? [],
     };

@@ -5,6 +5,8 @@
 
 import type { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { assertTransferWindowOpen, getTransferWindowStatus } from "@/engine/transfer-window";
+import type { SquadRole } from "@/engine/contracts";
+import { contractEndDate } from "./divisions.server";
 
 type Admin = typeof supabaseAdmin;
 
@@ -21,14 +23,52 @@ export function computeAskingPrice(
   );
 }
 
-function contractEndFrom(startDate: string, years: number): string {
-  const startYear = Number(startDate.slice(0, 4));
-  return `${startYear + years}-06-30`;
+function minimumAcceptablePrice(askingPrice: number, aiProfile: string): number {
+  const acceptanceFactor = aiProfile === "seller" ? 0.95 : aiProfile === "buyer" ? 0.85 : 0.9;
+  return Math.ceil((askingPrice * acceptanceFactor) / 10_000) * 10_000;
+}
+
+function buyerMaximumPrice(offerAmount: number, aiProfile: string, budget: number): number {
+  const premium = aiProfile === "buyer" ? 1.2 : aiProfile === "seller" ? 1.05 : 1.1;
+  const willingness = Math.floor((offerAmount * premium) / 10_000) * 10_000;
+  return Math.min(budget, Math.max(offerAmount, willingness));
+}
+
+/** Effectif minimal qu'un club IA accepte de conserver après une vente. */
+export const AI_MIN_SQUAD = 18;
+/** Effectif minimal d'un club géré pour pouvoir vendre. */
+export const MANAGED_MIN_SQUAD = 16;
+
+/**
+ * Refus de principe d'un club vendeur : effectif trop court, ou dernier
+ * gardien de secours. Retourne le motif, ou null si la vente est possible.
+ */
+async function sellerRefusal(
+  admin: Admin,
+  sellerClubId: string,
+  playerId: string,
+  minSquad: number,
+): Promise<string | null> {
+  const { data: squad } = await admin
+    .from("players")
+    .select("id, primary_position")
+    .eq("club_id", sellerClubId);
+  const players = squad ?? [];
+  if (players.length <= minSquad) {
+    return `effectif trop juste (${players.length} joueurs, minimum ${minSquad})`;
+  }
+  const target = players.find((p) => p.id === playerId);
+  if (target?.primary_position === "GK") {
+    const keepers = players.filter((p) => p.primary_position === "GK").length;
+    if (keepers <= 2) return "il ne resterait qu'un seul gardien";
+  }
+  return null;
 }
 
 export interface OfferOutcome {
   offerId: string;
-  status: "accepted" | "rejected" | "countered";
+  /** `agreed` : indemnité acceptée, reste à négocier le contrat du joueur. */
+  status: "accepted" | "rejected" | "countered" | "agreed";
   askingPrice: number;
   counterAmount: number | null;
   playerName: string;
@@ -45,7 +85,15 @@ interface PlayerRow {
   club_id: string | null;
 }
 
-async function executeTransfer(
+/** Conditions du contrat signé par le joueur transféré. */
+export interface TransferContractTerms {
+  weeklyWage: number;
+  years: number;
+  squadStatus: SquadRole;
+  signingBonus: number;
+}
+
+export async function executeTransfer(
   admin: Admin,
   params: {
     player: PlayerRow;
@@ -61,9 +109,11 @@ async function executeTransfer(
     previousWage: number;
     gameDate: string;
     seasonId: string | null;
+    /** Conditions négociées ; à défaut, +10 % de salaire sur 3 ans. */
+    terms?: TransferContractTerms;
   },
 ): Promise<void> {
-  const { player, sellerClub, buyerClub, amount, previousWage, gameDate, seasonId } = params;
+  const { player, sellerClub, buyerClub, amount, previousWage, gameDate, seasonId, terms } = params;
 
   const { error: moveErr } = await admin
     .from("players")
@@ -75,25 +125,39 @@ async function executeTransfer(
   // réinitialise (le moteur reconstruira un onze automatique).
   await admin.from("lineups").delete().eq("club_id", sellerClub.id);
 
+  // Le programme d'entraînement appartenait à l'ancien club.
+  await admin.from("player_training").delete().eq("player_id", player.id);
+
   await admin.from("player_contracts").delete().eq("player_id", player.id);
-  const newWage = Math.max(500, Math.round((previousWage * 1.1) / 100) * 100);
+  const newWage = terms?.weeklyWage ?? Math.max(500, Math.round((previousWage * 1.1) / 100) * 100);
   const { error: contractErr } = await admin.from("player_contracts").insert({
     player_id: player.id,
     club_id: buyerClub.id,
     weekly_wage: newWage,
     start_date: gameDate,
-    end_date: contractEndFrom(gameDate, 3),
-    squad_status: "rotation",
+    end_date: contractEndDate(gameDate, terms?.years ?? 3),
+    squad_status: terms?.squadStatus ?? "rotation",
   });
   if (contractErr) throw new Error(`Contrat: ${contractErr.message}`);
 
+  const bonus = terms?.signingBonus ?? 0;
   await admin
     .from("clubs")
     .update({
-      balance: buyerClub.balance - amount,
+      balance: buyerClub.balance - amount - bonus,
       transfer_budget: buyerClub.transfer_budget - amount,
     })
     .eq("id", buyerClub.id);
+  if (bonus > 0) {
+    await admin.from("club_finances").insert({
+      club_id: buyerClub.id,
+      season_id: seasonId,
+      category: "signing_bonus",
+      amount: -bonus,
+      description: `Prime à la signature — ${player.first_name} ${player.last_name}`,
+      occurred_on: gameDate,
+    });
+  }
   await admin
     .from("clubs")
     .update({
@@ -224,11 +288,20 @@ export async function submitOffer(
     sellerClub.ai_profile,
   );
 
+  const refusal = await sellerRefusal(admin, sellerClub.id, player.id, AI_MIN_SQUAD);
+  if (refusal) {
+    throw new Error(
+      `${sellerClub.name} refuse de vendre ${player.first_name} ${player.last_name} : ${refusal}.`,
+    );
+  }
+
   let status: OfferOutcome["status"];
   let counterAmount: number | null = null;
+  const minimumPrice = minimumAcceptablePrice(asking, sellerClub.ai_profile);
   if (amount >= asking) {
-    status = "accepted";
-  } else if (amount >= asking * 0.8) {
+    // Accord entre clubs : il reste à convaincre le joueur (contrat).
+    status = "agreed";
+  } else if (amount >= minimumPrice) {
     status = "countered";
     counterAmount = asking;
   } else {
@@ -253,17 +326,8 @@ export async function submitOffer(
 
   const playerName = `${player.first_name} ${player.last_name}`;
   let message: string;
-  if (status === "accepted") {
-    await executeTransfer(admin, {
-      player,
-      sellerClub,
-      buyerClub,
-      amount,
-      previousWage: contract?.weekly_wage ?? 5000,
-      gameDate,
-      seasonId,
-    });
-    message = `${sellerClub.name} accepte votre offre : ${playerName} signe dans votre club !`;
+  if (status === "agreed") {
+    message = `${sellerClub.name} accepte l'indemnité. Négociez maintenant le contrat de ${playerName}.`;
   } else if (status === "countered") {
     message = `${sellerClub.name} réclame ${(asking / 1_000_000).toFixed(1)} M€ pour ${playerName}.`;
   } else {
@@ -287,7 +351,7 @@ export async function answerCounter(
   offerId: string,
   accept: boolean,
 ): Promise<OfferOutcome> {
-  const { buyerClub, gameDate, seasonId } = await loadContext(admin, userId);
+  const { buyerClub, gameDate } = await loadContext(admin, userId);
   if (accept) assertTransferWindowOpen(gameDate);
 
   const { data: offer } = await admin
@@ -316,10 +380,11 @@ export async function answerCounter(
   const playerName = `${player.first_name} ${player.last_name}`;
 
   if (!accept) {
-    await admin
+    const { error } = await admin
       .from("transfer_offers")
       .update({ status: "rejected", responded_at: new Date().toISOString() })
       .eq("id", offer.id);
+    if (error) throw new Error(`Refus de la contre-offre: ${error.message}`);
     return {
       offerId: offer.id,
       status: "rejected",
@@ -337,40 +402,106 @@ export async function answerCounter(
   if (player.club_id !== sellerClub.id) {
     throw new Error("Ce joueur n'appartient plus au club vendeur");
   }
+  const refusal = await sellerRefusal(admin, sellerClub.id, player.id, AI_MIN_SQUAD);
+  if (refusal) {
+    throw new Error(`${sellerClub.name} ne peut plus vendre ${playerName} : ${refusal}.`);
+  }
 
-  const { data: contract } = await admin
-    .from("player_contracts")
-    .select("weekly_wage")
-    .eq("player_id", player.id)
-    .maybeSingle();
-
-  await executeTransfer(admin, {
-    player,
-    sellerClub,
-    buyerClub,
-    amount: offer.counter_amount,
-    previousWage: contract?.weekly_wage ?? 5000,
-    gameDate,
-    seasonId,
-  });
-
-  await admin
+  // Accord entre clubs au prix demandé : reste le contrat du joueur.
+  const { error: updateError } = await admin
     .from("transfer_offers")
     .update({
-      status: "accepted",
+      status: "agreed",
       amount: offer.counter_amount,
       responded_at: new Date().toISOString(),
     })
     .eq("id", offer.id);
+  if (updateError) throw new Error(`Confirmation de la contre-offre: ${updateError.message}`);
 
   return {
     offerId: offer.id,
-    status: "accepted",
+    status: "agreed",
     askingPrice: offer.counter_amount,
     counterAmount: null,
     playerName,
     sellerName: sellerClub.name,
-    message: `${playerName} signe dans votre club pour ${(offer.counter_amount / 1_000_000).toFixed(1)} M€ !`,
+    message: `Accord à ${(offer.counter_amount / 1_000_000).toFixed(1)} M€ avec ${sellerClub.name}. Négociez maintenant le contrat de ${playerName}.`,
+  };
+}
+
+export async function counterTransferOffer(
+  admin: Admin,
+  userId: string,
+  offerId: string,
+  amount: number,
+): Promise<OfferOutcome> {
+  if (!Number.isFinite(amount) || amount <= 0) throw new Error("Montant invalide");
+  const { buyerClub, gameDate } = await loadContext(admin, userId);
+  assertTransferWindowOpen(gameDate);
+  if (amount > buyerClub.transfer_budget) {
+    throw new Error("Budget transferts insuffisant pour cette contre-offre");
+  }
+
+  const { data: offer } = await admin.from("transfer_offers").select("*").eq("id", offerId).single();
+  if (!offer) throw new Error("Offre introuvable");
+  if (offer.from_club_id !== buyerClub.id) throw new Error("Cette offre ne vous appartient pas");
+  if (offer.status !== "countered" || offer.counter_amount == null) {
+    throw new Error("Cette offre n'attend pas de contre-proposition");
+  }
+  if (amount <= offer.amount) {
+    throw new Error("Votre contre-proposition doit dépasser votre offre précédente");
+  }
+
+  const [{ data: player }, { data: sellerClub }, { data: contract }] = await Promise.all([
+    admin
+      .from("players")
+      .select("id, first_name, last_name, market_value, world_id, club_id")
+      .eq("id", offer.player_id)
+      .single(),
+    admin
+      .from("clubs")
+      .select("id, name, balance, transfer_budget, ai_profile")
+      .eq("id", offer.to_club_id)
+      .single(),
+    admin
+      .from("player_contracts")
+      .select("squad_status")
+      .eq("player_id", offer.player_id)
+      .maybeSingle(),
+  ]);
+  if (!player || !sellerClub) throw new Error("Joueur ou club vendeur introuvable");
+  if (player.world_id !== buyerClub.world_id || player.club_id !== sellerClub.id) {
+    throw new Error("Le joueur n'appartient plus au club vendeur");
+  }
+
+  const refusal = await sellerRefusal(admin, sellerClub.id, player.id, AI_MIN_SQUAD);
+  if (refusal) {
+    throw new Error(`${sellerClub.name} ne peut plus vendre ce joueur : ${refusal}.`);
+  }
+
+  const accepted = amount >= minimumAcceptablePrice(offer.counter_amount, sellerClub.ai_profile);
+  const { error } = await admin
+    .from("transfer_offers")
+    .update({
+      amount,
+      counter_amount: null,
+      status: accepted ? "agreed" : "rejected",
+      responded_at: new Date().toISOString(),
+    })
+    .eq("id", offer.id);
+  if (error) throw new Error(`Contre-proposition: ${error.message}`);
+
+  const playerName = `${player.first_name} ${player.last_name}`;
+  return {
+    offerId: offer.id,
+    status: accepted ? "agreed" : "rejected",
+    askingPrice: offer.counter_amount,
+    counterAmount: null,
+    playerName,
+    sellerName: sellerClub.name,
+    message: accepted
+      ? `${sellerClub.name} accepte ${(amount / 1_000_000).toFixed(1)} M€ pour ${playerName}. Négociez maintenant son contrat.`
+      : `${sellerClub.name} refuse votre contre-proposition pour ${playerName}.`,
   };
 }
 
@@ -490,6 +621,142 @@ export async function generateIncomingOffers(
   return created;
 }
 
+export async function counterIncomingOffer(
+  admin: Admin,
+  userId: string,
+  offerId: string,
+  amount: number,
+): Promise<OfferOutcome> {
+  if (!Number.isFinite(amount) || amount <= 0) throw new Error("Montant invalide");
+
+  const { data: userClub } = await admin
+    .from("clubs")
+    .select("id, name, world_id, balance, transfer_budget, manager_id")
+    .eq("manager_id", userId)
+    .maybeSingle();
+  if (!userClub) throw new Error("Aucun club géré");
+
+  const { data: offer } = await admin.from("transfer_offers").select("*").eq("id", offerId).single();
+  if (!offer) throw new Error("Offre introuvable");
+  if (offer.to_club_id !== userClub.id) throw new Error("Cette offre ne concerne pas votre club");
+  if (offer.status !== "pending") throw new Error("Cette offre n'attend plus de réponse");
+  if (amount <= offer.amount) {
+    throw new Error("Votre contre-proposition doit dépasser l'offre reçue");
+  }
+
+  const [
+    { data: player },
+    { data: buyerClub },
+    { data: world },
+    { data: season },
+    { data: contract },
+  ] = await Promise.all([
+    admin
+      .from("players")
+      .select("id, first_name, last_name, market_value, world_id, club_id")
+      .eq("id", offer.player_id)
+      .single(),
+    admin
+      .from("clubs")
+      .select("id, name, balance, transfer_budget, manager_id, ai_profile")
+      .eq("id", offer.from_club_id)
+      .single(),
+    admin.from("game_worlds").select("game_date").eq("id", offer.world_id).single(),
+    admin
+      .from("seasons")
+      .select("id")
+      .eq("world_id", offer.world_id)
+      .order("started_on", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+    admin
+      .from("player_contracts")
+      .select("weekly_wage")
+      .eq("player_id", offer.player_id)
+      .maybeSingle(),
+  ]);
+  if (!player || !buyerClub) throw new Error("Joueur ou club acheteur introuvable");
+  assertTransferWindowOpen(world?.game_date ?? "2026-08-01");
+  if (player.world_id !== userClub.world_id || player.club_id !== userClub.id) {
+    throw new Error("Ce joueur n'appartient plus à votre club");
+  }
+  if (buyerClub.transfer_budget < offer.amount) {
+    throw new Error(`${buyerClub.name} ne dispose plus du budget nécessaire.`);
+  }
+
+  const refusal = await sellerRefusal(admin, userClub.id, player.id, MANAGED_MIN_SQUAD);
+  if (refusal) {
+    throw new Error(`Vente impossible : ${refusal}. Recrutez ou promouvez un jeune d'abord.`);
+  }
+
+  const maxPrice = buyerMaximumPrice(offer.amount, buyerClub.ai_profile, buyerClub.transfer_budget);
+  const playerName = `${player.first_name} ${player.last_name}`;
+  const sellerName = buyerClub.name;
+  if (amount <= maxPrice) {
+    await executeTransfer(admin, {
+      player,
+      sellerClub: userClub,
+      buyerClub,
+      amount,
+      previousWage: contract?.weekly_wage ?? 5000,
+      gameDate: world?.game_date ?? "2026-08-01",
+      seasonId: season?.id ?? null,
+    });
+    const { error } = await admin
+      .from("transfer_offers")
+      .update({
+        amount,
+        counter_amount: null,
+        status: "accepted",
+        responded_at: new Date().toISOString(),
+      })
+      .eq("id", offer.id);
+    if (error) throw new Error(`Mise à jour de l'offre: ${error.message}`);
+
+    return {
+      offerId: offer.id,
+      status: "accepted",
+      askingPrice: amount,
+      counterAmount: null,
+      playerName,
+      sellerName,
+      message: `${sellerName} accepte votre prix de ${(amount / 1_000_000).toFixed(1)} M€. ${playerName} est vendu.`,
+    };
+  }
+
+  if (amount <= maxPrice * 1.15) {
+    const { error } = await admin
+      .from("transfer_offers")
+      .update({ counter_amount: maxPrice, status: "countered", responded_at: new Date().toISOString() })
+      .eq("id", offer.id);
+    if (error) throw new Error(`Contre-offre du club: ${error.message}`);
+    return {
+      offerId: offer.id,
+      status: "countered",
+      askingPrice: amount,
+      counterAmount: maxPrice,
+      playerName,
+      sellerName,
+      message: `${sellerName} peut monter jusqu'à ${(maxPrice / 1_000_000).toFixed(1)} M€ pour ${playerName}.`,
+    };
+  }
+
+  const { error } = await admin
+    .from("transfer_offers")
+    .update({ status: "rejected", responded_at: new Date().toISOString() })
+    .eq("id", offer.id);
+  if (error) throw new Error(`Refus de l'offre: ${error.message}`);
+  return {
+    offerId: offer.id,
+    status: "rejected",
+    askingPrice: amount,
+    counterAmount: null,
+    playerName,
+    sellerName,
+    message: `${sellerName} refuse le montant demandé pour ${playerName}.`,
+  };
+}
+
 export async function answerIncoming(
   admin: Admin,
   userId: string,
@@ -512,7 +779,9 @@ export async function answerIncoming(
   if (offer.to_club_id !== userClub.id) {
     throw new Error("Cette offre ne concerne pas votre club");
   }
-  if (offer.status !== "pending") throw new Error("Cette offre a déjà été traitée");
+  if (offer.status !== "pending" && offer.status !== "countered") {
+    throw new Error("Cette offre a déjà été traitée");
+  }
 
   const [
     { data: player },
@@ -549,15 +818,20 @@ export async function answerIncoming(
 
   const playerName = `${player.first_name} ${player.last_name}`;
 
+  const agreedAmount =
+    offer.status === "countered" ? offer.counter_amount : offer.amount;
+  if (!agreedAmount) throw new Error("Prix de vente introuvable");
+
   if (!accept) {
-    await admin
+    const { error } = await admin
       .from("transfer_offers")
       .update({ status: "rejected", responded_at: new Date().toISOString() })
       .eq("id", offer.id);
+    if (error) throw new Error(`Refus de l'offre: ${error.message}`);
     return {
       offerId: offer.id,
       status: "rejected",
-      askingPrice: offer.amount,
+      askingPrice: agreedAmount,
       counterAmount: null,
       playerName,
       sellerName: buyerClub.name,
@@ -570,11 +844,16 @@ export async function answerIncoming(
   if (player.club_id !== userClub.id) {
     throw new Error("Ce joueur n'appartient plus à votre club");
   }
-  if (offer.amount > buyerClub.transfer_budget) {
-    await admin
+  const refusal = await sellerRefusal(admin, userClub.id, player.id, MANAGED_MIN_SQUAD);
+  if (refusal) {
+    throw new Error(`Vente impossible : ${refusal}. Recrutez ou promouvez un jeune d'abord.`);
+  }
+  if (agreedAmount > buyerClub.transfer_budget) {
+    const { error } = await admin
       .from("transfer_offers")
       .update({ status: "rejected", responded_at: new Date().toISOString() })
       .eq("id", offer.id);
+    if (error) throw new Error(`Clôture de l'offre: ${error.message}`);
     throw new Error(`${buyerClub.name} a retiré son offre (budget désormais insuffisant)`);
   }
 
@@ -582,16 +861,22 @@ export async function answerIncoming(
     player,
     sellerClub: userClub,
     buyerClub,
-    amount: offer.amount,
+    amount: agreedAmount,
     previousWage: contract?.weekly_wage ?? 5000,
     gameDate: world?.game_date ?? "2026-08-01",
     seasonId: season?.id ?? null,
   });
 
-  await admin
+  const { error: updateError } = await admin
     .from("transfer_offers")
-    .update({ status: "accepted", responded_at: new Date().toISOString() })
+    .update({
+      amount: agreedAmount,
+      counter_amount: null,
+      status: "accepted",
+      responded_at: new Date().toISOString(),
+    })
     .eq("id", offer.id);
+  if (updateError) throw new Error(`Confirmation de la vente: ${updateError.message}`);
 
   await admin.from("notifications").insert({
     user_id: userId,
@@ -599,16 +884,16 @@ export async function answerIncoming(
     world_id: offer.world_id,
     type: "transfer",
     title: "Vente conclue",
-    body: `${playerName} rejoint ${buyerClub.name} pour ${(offer.amount / 1_000_000).toFixed(1)} M€.`,
+    body: `${playerName} rejoint ${buyerClub.name} pour ${(agreedAmount / 1_000_000).toFixed(1)} M€.`,
   });
 
   return {
     offerId: offer.id,
     status: "accepted",
-    askingPrice: offer.amount,
+    askingPrice: agreedAmount,
     counterAmount: null,
     playerName,
     sellerName: buyerClub.name,
-    message: `${playerName} est vendu à ${buyerClub.name} pour ${(offer.amount / 1_000_000).toFixed(1)} M€ !`,
+    message: `${playerName} est vendu à ${buyerClub.name} pour ${(agreedAmount / 1_000_000).toFixed(1)} M€ !`,
   };
 }

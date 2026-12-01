@@ -2,7 +2,14 @@
 
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { computeAskingPrice, submitOffer, answerCounter, answerIncoming } from "./transfers.server";
+import {
+  computeAskingPrice,
+  submitOffer,
+  answerCounter,
+  answerIncoming,
+  counterTransferOffer as negotiateOutgoingOffer,
+  counterIncomingOffer as negotiateIncomingOffer,
+} from "./transfers.server";
 import { getTransferWindowStatus } from "@/engine/transfer-window";
 
 export const getTransferMarket = createServerFn({ method: "GET" })
@@ -101,6 +108,25 @@ export const answerCounterOffer = createServerFn({ method: "POST" })
     return answerCounter(supabaseAdmin, context.userId, data.offerId, data.accept);
   });
 
+export const counterTransferOffer = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input) => {
+    const v = input as { offerId?: string; amount?: number };
+    if (!v.offerId || typeof v.amount !== "number" || !Number.isFinite(v.amount)) {
+      throw new Error("offerId et montant valide requis");
+    }
+    return { offerId: v.offerId, amount: Math.round(v.amount) };
+  })
+  .handler(async ({ data, context }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    return negotiateOutgoingOffer(
+      supabaseAdmin,
+      context.userId,
+      data.offerId,
+      data.amount,
+    );
+  });
+
 export const answerIncomingOffer = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input) => {
@@ -113,4 +139,23 @@ export const answerIncomingOffer = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     return answerIncoming(supabaseAdmin, context.userId, data.offerId, data.accept);
+  });
+
+export const counterIncomingTransferOffer = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input) => {
+    const v = input as { offerId?: string; amount?: number };
+    if (!v.offerId || typeof v.amount !== "number" || !Number.isFinite(v.amount)) {
+      throw new Error("offerId et montant valide requis");
+    }
+    return { offerId: v.offerId, amount: Math.round(v.amount) };
+  })
+  .handler(async ({ data, context }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    return negotiateIncomingOffer(
+      supabaseAdmin,
+      context.userId,
+      data.offerId,
+      data.amount,
+    );
   });

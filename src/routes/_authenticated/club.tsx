@@ -17,11 +17,13 @@ import {
 } from "lucide-react";
 import { getMyClub } from "@/lib/world.functions";
 import {
+  getClubCalendar,
   getContinentalOverview,
   getCupOverview,
   getSeasonOverview,
   playMatchday,
 } from "@/lib/matchday.functions";
+import { answerPressInterview, getPressRoom } from "@/lib/press.functions";
 import { getNewsFeed, NEWS_TYPE_LABELS } from "@/lib/news.functions";
 import { AppShell } from "@/components/AppShell";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -64,6 +66,7 @@ function ClubDashboard() {
   const queryClient = useQueryClient();
   const fetchClub = useServerFn(getMyClub);
   const fetchOverview = useServerFn(getSeasonOverview);
+  const fetchCalendar = useServerFn(getClubCalendar);
   const fetchNews = useServerFn(getNewsFeed);
   const fetchCup = useServerFn(getCupOverview);
   const fetchContinental = useServerFn(getContinentalOverview);
@@ -77,6 +80,11 @@ function ClubDashboard() {
   const { data: overview } = useQuery({
     queryKey: ["season-overview"],
     queryFn: () => fetchOverview(),
+    enabled: !!club,
+  });
+  const { data: calendar, isLoading: isCalendarLoading } = useQuery({
+    queryKey: ["club-calendar"],
+    queryFn: () => fetchCalendar(),
     enabled: !!club,
   });
   const { data: news, isLoading: isNewsLoading } = useQuery({
@@ -232,6 +240,7 @@ function ClubDashboard() {
       }
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["season-overview"] }),
+        queryClient.invalidateQueries({ queryKey: ["club-calendar"] }),
         queryClient.invalidateQueries({ queryKey: ["my-club"] }),
         queryClient.invalidateQueries({ queryKey: ["squad"] }),
         queryClient.invalidateQueries({ queryKey: ["finances"] }),
@@ -240,6 +249,7 @@ function ClubDashboard() {
         queryClient.invalidateQueries({ queryKey: ["training"] }),
         queryClient.invalidateQueries({ queryKey: ["academy"] }),
         queryClient.invalidateQueries({ queryKey: ["news-feed"] }),
+        queryClient.invalidateQueries({ queryKey: ["press-room"] }),
       ]);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Simulation impossible.");
@@ -251,8 +261,38 @@ function ClubDashboard() {
   const nextMatch = overview?.matches.find(
     (m) => m.status === "scheduled" && (m.home_club_id === club.id || m.away_club_id === club.id),
   );
-  const myStanding = overview?.standings.find((s) => s.club_id === club.id);
-  const rank = overview?.standings.findIndex((s) => s.club_id === club.id);
+  const lastMatch = calendar?.matches
+    .filter((match) => match.status === "played")
+    .sort((a, b) => b.scheduled_date.localeCompare(a.scheduled_date))[0];
+  const lastHome = lastMatch?.home as { name: string; short_name: string } | null | undefined;
+  const lastAway = lastMatch?.away as { name: string; short_name: string } | null | undefined;
+  const lastIsHome = lastMatch?.home_club_id === club.id;
+  const lastGoalsFor = lastMatch
+    ? lastIsHome
+      ? lastMatch.home_score
+      : lastMatch.away_score
+    : null;
+  const lastGoalsAgainst = lastMatch
+    ? lastIsHome
+      ? lastMatch.away_score
+      : lastMatch.home_score
+    : null;
+  const lastResult =
+    lastGoalsFor == null || lastGoalsAgainst == null
+      ? null
+      : lastGoalsFor > lastGoalsAgainst
+        ? "Victoire"
+        : lastGoalsFor < lastGoalsAgainst
+          ? "Défaite"
+          : "Nul";
+
+  const standingSummary = (clubId: string) => {
+    const standing = overview?.standings.find((item) => item.club_id === clubId);
+    const position = overview?.standings.findIndex((item) => item.club_id === clubId) ?? -1;
+    if (!standing || position < 0) return "Classement indisponible";
+    const rankLabel = position === 0 ? "1er" : `${position + 1}e`;
+    return `${rankLabel} · ${standing.won} V ${standing.drawn} N ${standing.lost} D`;
+  };
 
   return (
     <AppShell>
@@ -285,7 +325,7 @@ function ClubDashboard() {
         </Button>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
         <StatCard
           icon={<Gauge className="size-4 text-primary" />}
           label="Note globale de l'effectif"
@@ -311,46 +351,112 @@ function ClubDashboard() {
           label="Supporters"
           value={new Intl.NumberFormat("fr-FR").format(club.supporters)}
         />
+        <StatCard
+          icon={<Newspaper className="size-4 text-primary" />}
+          label="Réputation manager"
+          value={`${club.manager_reputation}/100`}
+        />
       </div>
+
+      <PressRoomCard />
 
       <div className="mt-6 grid gap-4 lg:grid-cols-2">
         <Card className="animate-in-up">
           <CardHeader>
-            <CardTitle className="font-display text-base">Prochain match</CardTitle>
+            <CardTitle className="font-display text-base">Matchs</CardTitle>
           </CardHeader>
           <CardContent>
-            {nextMatch ? (
-              <>
-                <div className="flex items-center justify-between gap-3">
-                  <span className="font-medium">
-                    {(nextMatch.home as { name: string } | null)?.name}
+            <div className="mb-5 rounded-md border border-border bg-secondary/40 p-3">
+              <div className="flex items-center justify-between gap-3">
+                <p className="text-xs font-semibold text-muted-foreground">Dernier match</p>
+                {lastResult && (
+                  <span
+                    className={`rounded-sm px-2 py-1 text-[10px] font-semibold ${
+                      lastResult === "Victoire"
+                        ? "bg-success/10 text-success"
+                        : lastResult === "Défaite"
+                          ? "bg-destructive/10 text-destructive"
+                          : "bg-secondary text-muted-foreground"
+                    }`}
+                  >
+                    {lastResult}
                   </span>
-                  <span className="shrink-0 font-mono text-xs text-muted-foreground">
-                    J{nextMatch.matchday} ·{" "}
-                    {new Date(`${nextMatch.scheduled_date}T00:00:00Z`).toLocaleDateString("fr-FR", {
+                )}
+              </div>
+              {lastMatch ? (
+                <>
+                  <div className="mt-2 flex items-center justify-between gap-3">
+                    <span className="min-w-0 flex-1 truncate text-sm font-medium">
+                      {lastHome?.name ?? "Domicile"}
+                    </span>
+                    <span className="shrink-0 font-mono text-lg font-semibold">
+                      {lastMatch.home_score ?? "—"} – {lastMatch.away_score ?? "—"}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate text-right text-sm font-medium">
+                      {lastAway?.name ?? "Extérieur"}
+                    </span>
+                  </div>
+                  <p className="mt-2 text-[11px] text-muted-foreground">
+                    {lastMatch.competition
+                      ? (lastMatch.competition as { name?: string } | null)?.name
+                      : "Match"}{" "}
+                    ·{" "}
+                    {new Date(`${lastMatch.scheduled_date}T00:00:00Z`).toLocaleDateString("fr-FR", {
                       day: "numeric",
                       month: "short",
                       timeZone: "UTC",
                     })}
-                  </span>
-                  <span className="text-right font-medium">
-                    {(nextMatch.away as { name: string } | null)?.name}
-                  </span>
+                  </p>
+                </>
+              ) : (
+                <p className="mt-2 text-sm text-muted-foreground">
+                  {isCalendarLoading
+                    ? "Chargement du calendrier…"
+                    : "Aucun match joué pour le moment."}
+                </p>
+              )}
+            </div>
+            {nextMatch ? (
+              <>
+                <p className="mb-2 text-xs font-semibold text-muted-foreground">Prochain match</p>
+                <div className="rounded-md border border-border p-3">
+                  <div className="mb-3 flex items-center justify-between text-[11px] text-muted-foreground">
+                    <span>Journée {nextMatch.matchday}</span>
+                    <span>
+                      {new Date(`${nextMatch.scheduled_date}T00:00:00Z`).toLocaleDateString(
+                        "fr-FR",
+                        {
+                          day: "numeric",
+                          month: "short",
+                          timeZone: "UTC",
+                        },
+                      )}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold">
+                        {(nextMatch.home as { name: string } | null)?.name ?? "Domicile"}
+                      </p>
+                      <p className="mt-1 text-[11px] text-muted-foreground">
+                        {standingSummary(nextMatch.home_club_id)}
+                      </p>
+                    </div>
+                    <span className="font-mono text-xs text-muted-foreground">VS</span>
+                    <div className="min-w-0 text-right">
+                      <p className="truncate text-sm font-semibold">
+                        {(nextMatch.away as { name: string } | null)?.name ?? "Extérieur"}
+                      </p>
+                      <p className="mt-1 text-[11px] text-muted-foreground">
+                        {standingSummary(nextMatch.away_club_id)}
+                      </p>
+                    </div>
+                  </div>
                 </div>
                 {overview?.nextOpponent && <OpponentLineup opponent={overview?.nextOpponent} />}
               </>
             ) : (
               <p className="text-sm text-muted-foreground">Plus de match programmé cette saison.</p>
-            )}
-            {myStanding && (
-              <p className="mt-4 border-t border-border pt-3 text-sm text-muted-foreground">
-                Vous êtes{" "}
-                <span className="font-semibold text-accent">
-                  {typeof rank === "number" && rank >= 0 ? `${rank + 1}e` : "—"}
-                </span>{" "}
-                avec {myStanding.points} points ({myStanding.won}V {myStanding.drawn}N{" "}
-                {myStanding.lost}D)
-              </p>
             )}
           </CardContent>
         </Card>
@@ -416,6 +522,142 @@ function ClubDashboard() {
         </CardContent>
       </Card>
     </AppShell>
+  );
+}
+
+function PressRoomCard() {
+  const queryClient = useQueryClient();
+  const fetchPressRoom = useServerFn(getPressRoom);
+  const answerInterview = useServerFn(answerPressInterview);
+  const [submitting, setSubmitting] = useState(false);
+  const { data, isLoading, error } = useQuery({
+    queryKey: ["press-room"],
+    queryFn: () => fetchPressRoom(),
+  });
+
+  const answer = async (choice: string) => {
+    if (!data?.interview || data.interview.answered) return;
+    setSubmitting(true);
+    try {
+      const result = await answerInterview({
+        data: {
+          matchId: data.interview.matchId,
+          phase: data.interview.phase,
+          choice,
+        },
+      });
+      toast.success(result.message);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["press-room"] }),
+        queryClient.invalidateQueries({ queryKey: ["my-club"] }),
+      ]);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Réponse impossible.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (isLoading) return null;
+  if (error) {
+    return (
+      <Card className="mt-4 border-destructive/40 bg-card/70">
+        <CardContent className="py-4 text-sm text-destructive">
+          Impossible de charger les interviews :{" "}
+          {error instanceof Error ? error.message : "erreur inconnue"}
+        </CardContent>
+      </Card>
+    );
+  }
+  if (!data) return null;
+
+  const interview = data.interview;
+  const selectedOption = interview?.options.find(
+    (option) => option.id === interview.selectedChoice,
+  );
+  const predictionLabel =
+    interview?.prediction === "victory"
+      ? "victoire"
+      : interview?.prediction === "defeat"
+        ? "défaite"
+        : "match nul";
+
+  return (
+    <Card className="mt-4 animate-in-up border-primary/30 bg-card/70">
+      <CardHeader className="flex-row items-center justify-between gap-3 space-y-0">
+        <div>
+          <CardTitle className="flex items-center gap-2 font-display text-base">
+            <Newspaper className="size-4 text-primary" />
+            Conférence de presse
+          </CardTitle>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Réputation du manager · {data.managerReputation}/100
+          </p>
+        </div>
+        {interview && (
+          <span className="rounded-full bg-secondary px-2.5 py-1 font-mono text-[10px] uppercase tracking-wide text-muted-foreground">
+            {interview.phaseLabel}
+          </span>
+        )}
+      </CardHeader>
+      <CardContent>
+        {!interview ? (
+          <p className="text-sm text-muted-foreground">
+            Aucune interview prévue pour le moment.
+          </p>
+        ) : (
+          <div className="space-y-3">
+            <div>
+              <p className="text-xs text-muted-foreground">{interview.matchLabel}</p>
+              {interview.score && (
+                <p className="mt-1 font-mono text-sm font-semibold">
+                  {interview.score} contre {interview.opponent}
+                </p>
+              )}
+              <p className="mt-2 text-sm font-medium">{interview.prompt}</p>
+            </div>
+
+            {interview.phase === "post_match" &&
+              interview.prediction &&
+              interview.predictionCorrect != null && (
+                <p className="rounded-md border border-border bg-background/40 px-3 py-2 text-xs text-muted-foreground">
+                  Votre pronostic de {predictionLabel} était{" "}
+                  {interview.predictionCorrect ? "juste" : "incorrect"}
+                  {interview.predictionDelta != null
+                    ? ` : réputation ${interview.predictionDelta >= 0 ? "+" : ""}${interview.predictionDelta}.`
+                    : "."}
+                </p>
+              )}
+
+            {interview.answered ? (
+              <p className="rounded-md border border-success/30 bg-success/5 px-3 py-2 text-sm text-success">
+                Réponse enregistrée : {selectedOption?.label ?? "votre pronostic"}
+                {interview.motivationBoost
+                  ? ` · +${interview.motivationBoost} % de motivation appliqué à ce match`
+                  : ""}
+              </p>
+            ) : (
+              <div className="grid gap-2 md:grid-cols-3">
+                {interview.options.map((option) => (
+                  <Button
+                    key={option.id}
+                    variant="outline"
+                    className="h-auto min-h-20 flex-col items-start whitespace-normal p-3 text-left"
+                    disabled={submitting}
+                    onClick={() => answer(option.id)}
+                  >
+                    <span className="text-sm font-medium">{option.label}</span>
+                    <span className="mt-1 text-xs font-normal text-muted-foreground">
+                      {option.impact}
+                    </span>
+                  </Button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 
@@ -520,7 +762,8 @@ function StandingsSlider({
               ) : (
                 <div className="divide-y divide-border">
                   <p className="px-4 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                    {(latestCupRound != null ? cup.roundLabels[latestCupRound] : undefined) ?? `Tour ${latestCupRound}`}
+                    {(latestCupRound != null ? cup.roundLabels[latestCupRound] : undefined) ??
+                      `Tour ${latestCupRound}`}
                   </p>
                   {cupMatches.map((match) => (
                     <CompactCupMatch key={match.id} match={match} clubId={clubId} />

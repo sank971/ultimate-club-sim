@@ -11,6 +11,8 @@ export const NEWS_TYPE_LABELS: Record<string, string> = {
   award: "Récompenses",
   season_end: "Bilan de saison",
   academy: "Formation",
+  retirement: "Retraites",
+  promotion: "Montées et descentes",
 };
 
 export const getNewsFeed = createServerFn({ method: "GET" })

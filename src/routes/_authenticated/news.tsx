@@ -29,6 +29,8 @@ const TYPE_STYLES: Record<string, string> = {
   award: "border-warning/40 bg-warning/10 text-warning",
   season_end: "border-success/40 bg-success/10 text-success",
   academy: "border-success/40 bg-success/10 text-success",
+  retirement: "border-muted-foreground/40 bg-muted/40 text-muted-foreground",
+  promotion: "border-success/40 bg-success/10 text-success",
 };
 
 const AWARD_LABELS: Record<string, string> = {

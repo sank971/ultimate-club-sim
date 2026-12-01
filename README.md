@@ -9,6 +9,60 @@ l'historique daté des gains d'attributs. Après une journée simulée, le table
 bord signale les nouveaux prospects et rafraîchit les données du centre de
 formation.
 
+## Moteur v2 et logique de saison — décembre 2026
+
+- **Match** (`src/engine/match-engine.ts`) : simulation minute par minute à partir
+  des attributs (lignes attaque / création / récupération / défense pondérées par
+  poste), usure physique en match, remplacements (fraîcheur, blessure, gardien
+  exclu), cartons et expulsions (une équipe à dix est pénalisée), penalties, coups
+  de pied arrêtés, tirs au but avec les vrais tireurs. Chaque réglage tactique a un
+  coût, et certains se répondent (contre-attaque contre ligne haute, jeu direct
+  contre pressing haut). Cibles de calibrage : ~2,7 buts, ~24 tirs, ~3,8 jaunes,
+  ~0,15 rouge et ~0,35 penalty par match ; domicile ~46/28/26.
+- **IA** (`src/engine/ai-manager.ts`, `src/engine/lineup.ts`) : formation adaptée à
+  l'effectif, plan de jeu selon le rapport de force ; la composition utilisée est
+  enregistrée pour l'aperçu du prochain adversaire.
+- **Semaine** (`src/engine/fitness.ts`, `src/lib/fitness.server.ts`) : la condition
+  remonte chaque semaine, freinée par la fatigue accumulée (matchs, entraînement
+  intensif) et l'âge ; le moral suit résultats et temps de jeu.
+- **Discipline** (`src/lib/discipline.server.ts`) : rouge = un match de suspension,
+  un match tous les 5 jaunes en championnat ; affiché dans l'écran Tactique.
+- **Intersaison** (`src/engine/development.ts`, `src/lib/development.server.ts`) :
+  progression des jeunes vers leur potentiel (plus rapide avec du temps de jeu),
+  déclin physique des vétérans, retraites, jeunes recrues pour compléter les
+  effectifs IA ; réputation et objectifs du conseil recalculés.
+- Les lectures de statistiques de saison sont paginées (`fetchAllRows`) : l'API
+  plafonne chaque réponse à 1 000 lignes.
+- **Divisions** (`src/lib/divisions.server.ts`) : Élite et National (16 clubs
+  chacun), 3 montées / 3 descentes ; un monde ancien reçoit le National à sa
+  prochaine intersaison. Coupe ouverte aux 32 clubs (5 tours), Ligue
+  Continentale réservée à l'Élite.
+- **Mercato IA** (`src/lib/ai-transfers.server.ts`) : pendant les fenêtres, les
+  clubs IA renforcent leur poste le plus faible (3 transferts max par semaine).
+- **Contrats** (`src/engine/contracts.ts`, `src/lib/contracts.server.ts`) :
+  exigences du joueur (salaire, durée, statut, prime), réponse accepte /
+  contre-proposition / refus, plafond de masse salariale. Un transfert se fait
+  en deux temps : indemnité acceptée (`agreed`), puis contrat. Un joueur du club
+  géré non prolongé part libre à l'intersaison.
+- **Match en direct** (page `/direct`, `src/lib/live-match.server.ts`) : le
+  manager suit ses matchs de la semaine minute par minute — championnat, puis
+  coupe ou Ligue Continentale (tirage fait dès l'ouverture du direct, tirs au
+  but en cas d'égalité). Le match de coupe se joue après le championnat : ses
+  équipes partent de l'état des joueurs à l'issue de ce match, rejoué en
+  mémoire avec les mêmes fonctions que la journée. Il dirige lui-même
+  (remplacements, permutations, consignes, formation) ou laisse l'adjoint gérer
+  (changements de fraîcheur, consignes selon le score) et reprend la main quand
+  il veut. Le serveur fait autorité : la session (équipes figées + décisions
+  horodatées) est stockée dans `matches.stats._live` et chaque avancée rejoue le
+  match avec une graine secrète (`match-seed.server.ts`) ; à la validation de la
+  journée, le match est rejoué à l'identique. Variable d'environnement
+  optionnelle : `LIVE_MATCH_SECRET` (sinon dérivée de la clé de service).
+- **Blessures** (`src/engine/injuries.ts`, `src/lib/injuries.server.ts`) :
+  16 types en 4 degrés (légère → très grave), tirés selon l'âge, la résistance,
+  la fatigue et les circonstances (choc, muscle, surcharge) ; traitements
+  (kiné, centre spécialisé, chirurgie, infiltration risquée). Cible : ~19
+  blessures par club et par saison, ~1,2 joueur indisponible en moyenne.
+
 Prompt — Création d'un jeu de gestion de football type Soccer Manager
 
 Je veux créer une application web de gestion de club de football inspirée de Soccer Manager et Football Manager, mais avec son propre univers, ses propres joueurs fictifs et un système multijoueur évolutif.

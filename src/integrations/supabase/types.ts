@@ -144,6 +144,7 @@ export type Database = {
           created_at: string
           id: string
           manager_id: string | null
+          manager_reputation: number
           name: string
           primary_color: string
           reputation: number
@@ -163,6 +164,7 @@ export type Database = {
           created_at?: string
           id?: string
           manager_id?: string | null
+          manager_reputation?: number
           name: string
           primary_color?: string
           reputation?: number
@@ -182,6 +184,7 @@ export type Database = {
           created_at?: string
           id?: string
           manager_id?: string | null
+          manager_reputation?: number
           name?: string
           primary_color?: string
           reputation?: number
@@ -323,6 +326,7 @@ export type Database = {
       lineups: {
         Row: {
           bench: Json
+          captain_id: string | null
           club_id: string
           formation: string
           id: string
@@ -331,6 +335,7 @@ export type Database = {
         }
         Insert: {
           bench?: Json
+          captain_id?: string | null
           club_id: string
           formation?: string
           id?: string
@@ -339,6 +344,7 @@ export type Database = {
         }
         Update: {
           bench?: Json
+          captain_id?: string | null
           club_id?: string
           formation?: string
           id?: string
@@ -351,6 +357,13 @@ export type Database = {
             columns: ["club_id"]
             isOneToOne: true
             referencedRelation: "clubs"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "lineups_captain_id_fkey"
+            columns: ["captain_id"]
+            isOneToOne: false
+            referencedRelation: "players"
             referencedColumns: ["id"]
           },
         ]
@@ -579,6 +592,80 @@ export type Database = {
           },
           {
             foreignKeyName: "matches_world_id_fkey"
+            columns: ["world_id"]
+            isOneToOne: false
+            referencedRelation: "game_worlds"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      press_interviews: {
+        Row: {
+          boost_match_id: string | null
+          choice: string
+          club_id: string
+          created_at: string
+          id: string
+          match_id: string
+          motivation_boost: number
+          phase: string
+          prediction: string | null
+          prediction_correct: boolean | null
+          reputation_delta: number
+          world_id: string
+        }
+        Insert: {
+          boost_match_id?: string | null
+          choice: string
+          club_id: string
+          created_at?: string
+          id?: string
+          match_id: string
+          motivation_boost?: number
+          phase: string
+          prediction?: string | null
+          prediction_correct?: boolean | null
+          reputation_delta?: number
+          world_id: string
+        }
+        Update: {
+          boost_match_id?: string | null
+          choice?: string
+          club_id?: string
+          created_at?: string
+          id?: string
+          match_id?: string
+          motivation_boost?: number
+          phase?: string
+          prediction?: string | null
+          prediction_correct?: boolean | null
+          reputation_delta?: number
+          world_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "press_interviews_boost_match_id_fkey"
+            columns: ["boost_match_id"]
+            isOneToOne: false
+            referencedRelation: "matches"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "press_interviews_club_id_fkey"
+            columns: ["club_id"]
+            isOneToOne: false
+            referencedRelation: "clubs"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "press_interviews_match_id_fkey"
+            columns: ["match_id"]
+            isOneToOne: false
+            referencedRelation: "matches"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "press_interviews_world_id_fkey"
             columns: ["world_id"]
             isOneToOne: false
             referencedRelation: "game_worlds"

@@ -5,7 +5,16 @@ import { queryOptions, useQueryClient, useSuspenseQuery } from "@tanstack/react-
 import { useServerFn } from "@tanstack/react-start";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
-import { GripVertical, Save, Shield, UserRound, Users, Wand2 } from "lucide-react";
+import {
+  Crown,
+  GripVertical,
+  HeartPulse,
+  Save,
+  Shield,
+  UserRound,
+  Users,
+  Wand2,
+} from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
 import { getTacticsSetup, saveTacticsSetup } from "@/lib/tactics.functions";
@@ -20,6 +29,13 @@ import {
 } from "@/engine/positions";
 import { buildAutoLineup, type LineupSlotAssignment } from "@/engine/lineup";
 import { calculateLineupRating } from "@/engine/team-rating";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 
 const setupQueryOptions = queryOptions({
   queryKey: ["tactics-setup"],
@@ -99,6 +115,7 @@ function TacticsEditor({
     }
     return set;
   }, [data.injuries, data.gameDate]);
+  const suspendedIds = useMemo(() => new Set(data.suspendedIds), [data.suspendedIds]);
 
   const initialTactic: TacticSettings = data.tactic
     ? {
@@ -145,6 +162,15 @@ function TacticsEditor({
   const [selectedSlot, setSelectedSlot] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const [captainId, setCaptainId] = useState(() => {
+    const savedSlots = Array.isArray(data.lineup?.slots)
+      ? (data.lineup.slots as unknown as LineupSlotAssignment[])
+      : [];
+    const savedCaptainId = data.lineup?.captain_id;
+    return savedCaptainId && savedSlots.some((slot) => slot.playerId === savedCaptainId)
+      ? savedCaptainId
+      : "";
+  });
 
   const slots = FORMATIONS[tactic.formation] ?? FORMATIONS["4-4-2"]!;
   const slotPosByKey = useMemo(() => new Map(slots.map((s) => [s.key, s.pos])), [slots]);
@@ -171,6 +197,9 @@ function TacticsEditor({
 
   /** Place un joueur sur un slot, avec échange si l'un des deux est déjà placé. */
   const placePlayer = (slotKey: string, playerId: string) => {
+    const alreadyStarting = Object.keys(assign).some((key) => assign[key] === playerId);
+    const displaced = assign[slotKey];
+    if (captainId && captainId === displaced && !alreadyStarting) setCaptainId("");
     setAssign((prev) => {
       const next = { ...prev };
       const previousSlot = Object.keys(next).find((k) => next[k] === playerId);
@@ -201,6 +230,7 @@ function TacticsEditor({
       return;
     }
     removeFromStartingEleven(playerId);
+    if (captainId === playerId) setCaptainId("");
     setBenchIds((prev) => [...prev, playerId]);
     setDirty(true);
     setSelectedSlot(null);
@@ -208,6 +238,7 @@ function TacticsEditor({
 
   const moveToReserves = (playerId: string) => {
     removeFromStartingEleven(playerId);
+    if (captainId === playerId) setCaptainId("");
     setBenchIds((prev) => prev.filter((id) => id !== playerId));
     setDirty(true);
     setSelectedSlot(null);
@@ -223,6 +254,7 @@ function TacticsEditor({
         condition: p.condition,
         form: p.form,
         injured: injuredIds.has(p.id),
+        suspended: suspendedIds.has(p.id),
       })),
       formation,
     );
@@ -235,43 +267,42 @@ function TacticsEditor({
   const changeFormation = (formation: string) => {
     setTactic((t) => ({ ...t, formation }));
     // Préserve les joueurs dont le poste existe encore, complète le reste.
-    setAssign((prev) => {
-      const newSlots = FORMATIONS[formation] ?? FORMATIONS["4-4-2"]!;
-      const next: AssignMap = {};
-      const used = new Set<string>();
-      for (const s of newSlots) {
-        const kept = Object.entries(prev).find(
-          ([key, pid]) =>
-            pid && !used.has(pid) && slotPosByKey.get(key) === s.pos && playerById.has(pid),
-        );
-        next[s.key] = kept ? kept[1] : null;
-        if (kept?.[1]) used.add(kept[1]);
-      }
-      // Complète les slots vides avec les meilleurs joueurs restants.
-      const remaining = players
-        .filter((p) => !used.has(p.id) && !injuredIds.has(p.id))
-        .sort((a, b) => b.overall - a.overall);
-      for (const s of newSlots) {
-        if (next[s.key]) continue;
-        let best: SquadPlayer | null = null;
-        let bestScore = -1;
-        for (const p of remaining) {
-          if (used.has(p.id)) continue;
-          const score =
-            p.overall *
-            positionCompatibility(s.pos, p.primary_position as PositionCode, secondaryOf(p));
-          if (score > bestScore) {
-            bestScore = score;
-            best = p;
-          }
-        }
-        if (best) {
-          next[s.key] = best.id;
-          used.add(best.id);
+    const newSlots = FORMATIONS[formation] ?? FORMATIONS["4-4-2"]!;
+    const next: AssignMap = {};
+    const used = new Set<string>();
+    for (const s of newSlots) {
+      const kept = Object.entries(assign).find(
+        ([key, pid]) =>
+          pid && !used.has(pid) && slotPosByKey.get(key) === s.pos && playerById.has(pid),
+      );
+      next[s.key] = kept ? kept[1] : null;
+      if (kept?.[1]) used.add(kept[1]);
+    }
+    // Complète les slots vides avec les meilleurs joueurs restants.
+    const remaining = players
+      .filter((p) => !used.has(p.id) && !injuredIds.has(p.id) && !suspendedIds.has(p.id))
+      .sort((a, b) => b.overall - a.overall);
+    for (const s of newSlots) {
+      if (next[s.key]) continue;
+      let best: SquadPlayer | null = null;
+      let bestScore = -1;
+      for (const p of remaining) {
+        if (used.has(p.id)) continue;
+        const score =
+          p.overall *
+          positionCompatibility(s.pos, p.primary_position as PositionCode, secondaryOf(p));
+        if (score > bestScore) {
+          bestScore = score;
+          best = p;
         }
       }
-      return next;
-    });
+      if (best) {
+        next[s.key] = best.id;
+        used.add(best.id);
+      }
+    }
+    setAssign(next);
+    if (captainId && !Object.values(next).includes(captainId)) setCaptainId("");
     setDirty(true);
     setSelectedSlot(null);
   };
@@ -293,11 +324,17 @@ function TacticsEditor({
         compatibility: compatOf(s.key),
       });
     }
+    if (!captainId || !slotsPayload.some((slot) => slot.playerId === captainId)) {
+      toast.error("Choisissez un capitaine", {
+        description: "Le capitaine doit faire partie des titulaires.",
+      });
+      return;
+    }
     const bench = effectiveBenchIds.slice(0, 7);
 
     setSaving(true);
     try {
-      await saveFn({ data: { tactic, slots: slotsPayload, bench } });
+      await saveFn({ data: { tactic, slots: slotsPayload, bench, captainId } });
       toast.success("Tactique enregistrée", {
         description: "Elle sera utilisée lors de la prochaine journée.",
       });
@@ -346,7 +383,9 @@ function TacticsEditor({
             variant="outline"
             size="sm"
             onClick={() => {
-              setAssign(autoPick(tactic.formation));
+              const next = autoPick(tactic.formation);
+              setAssign(next);
+              if (captainId && !Object.values(next).includes(captainId)) setCaptainId("");
               setDirty(true);
             }}
           >
@@ -378,8 +417,46 @@ function TacticsEditor({
             {f}
           </button>
         ))}
+        <div className="flex items-center gap-2">
+          <span className="text-xs font-medium text-muted-foreground">Capitaine</span>
+          <Select
+            value={captainId || undefined}
+            onValueChange={(id) => {
+              setCaptainId(id);
+              setDirty(true);
+            }}
+            disabled={assignedIds.size === 0}
+          >
+            <SelectTrigger className="h-8 w-52">
+              <SelectValue placeholder="Choisir un joueur" />
+            </SelectTrigger>
+            <SelectContent>
+              {slots.flatMap((slot) => {
+                const id = assign[slot.key];
+                const player = id ? playerById.get(id) : undefined;
+                return player
+                  ? [
+                      <SelectItem key={player.id} value={player.id}>
+                        {player.first_name} {player.last_name}
+                      </SelectItem>,
+                    ]
+                  : [];
+              })}
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="ml-auto flex items-center gap-3 text-xs text-muted-foreground">
+          <span className="inline-flex items-center gap-1">
+            <HeartPulse className="size-3.5 text-destructive" />
+            Blessé
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <Crown className="size-3.5 text-accent" />
+            Capitaine
+          </span>
+        </div>
         {lowCompatCount > 0 && (
-          <span className="ml-auto text-xs text-destructive">
+          <span className="text-xs text-destructive">
             {lowCompatCount} joueur{lowCompatCount > 1 ? "s" : ""} hors poste
           </span>
         )}
@@ -400,6 +477,8 @@ function TacticsEditor({
             const p = pid ? playerById.get(pid) : undefined;
             const compat = pid ? compatOf(slot.key) : 0;
             const selected = selectedSlot === slot.key;
+            const injured = !!p && injuredIds.has(p.id);
+            const captain = !!p && captainId === p.id;
             const ring = !pid
               ? "border-dashed border-muted-foreground/40"
               : compat >= 0.9
@@ -425,9 +504,9 @@ function TacticsEditor({
                   onDragStart={(e) => {
                     if (pid) e.dataTransfer.setData("text/player-id", pid);
                   }}
-                  className={`flex size-12 flex-col items-center justify-center rounded-full border-2 bg-background/90 shadow-lg transition-transform group-hover:scale-105 ${ring} ${
-                    selected ? "scale-110 shadow-primary/40" : ""
-                  }`}
+                  className={`relative flex size-12 flex-col items-center justify-center rounded-full border-2 bg-background/90 shadow-lg transition-transform group-hover:scale-105 ${ring} ${
+                    injured ? "border-destructive bg-destructive/10" : ""
+                  } ${selected ? "scale-110 shadow-primary/40" : ""}`}
                 >
                   <span className="text-[9px] font-semibold uppercase leading-none text-muted-foreground">
                     {slot.pos}
@@ -446,14 +525,41 @@ function TacticsEditor({
                       />
                     </span>
                   )}
+                  {injured && (
+                    <span
+                      className="absolute -left-1 -top-1 flex size-4 items-center justify-center rounded-full border border-card bg-destructive text-[9px] font-bold text-white"
+                      title="Joueur blessé"
+                      aria-label="Blessé"
+                    >
+                      !
+                    </span>
+                  )}
+                  {captain && (
+                    <span
+                      className="absolute -right-1 -top-1 flex size-4 items-center justify-center rounded-full border border-card bg-accent text-[9px] font-bold text-accent-foreground"
+                      title="Capitaine"
+                      aria-label="Capitaine"
+                    >
+                      C
+                    </span>
+                  )}
                 </div>
                 <div
-                  className={`mt-1 max-w-20 truncate rounded px-1 text-center text-[10px] leading-tight ${
+                  className={`mt-1 flex max-w-24 items-center justify-center gap-1 rounded px-1 text-center text-[10px] leading-tight ${
                     p ? "bg-background/80 text-foreground" : "text-muted-foreground"
                   }`}
                 >
-                  {p ? p.last_name : POSITION_LABELS[slot.pos]}
-                  {p && injuredIds.has(p.id) && <span className="text-destructive"> ✚</span>}
+                  <span className="truncate">{p ? p.last_name : POSITION_LABELS[slot.pos]}</span>
+                  {injured && (
+                    <span className="shrink-0 rounded bg-destructive/15 px-1 font-semibold text-destructive">
+                      BL
+                    </span>
+                  )}
+                  {p && suspendedIds.has(p.id) && (
+                    <span className="shrink-0 text-destructive" title="Suspendu">
+                      susp.
+                    </span>
+                  )}
                 </div>
               </button>
             );
@@ -599,7 +705,15 @@ function TacticsEditor({
             players={players.filter((player) => assignedIds.has(player.id))}
             empty="Déposez les joueurs sur le terrain"
             onDrop={() => undefined}
-            {...{ selectedSlot, slotPosByKey, secondaryOf, injuredIds, placePlayer }}
+            {...{
+              selectedSlot,
+              slotPosByKey,
+              secondaryOf,
+              injuredIds,
+              suspendedIds,
+              captainId,
+              placePlayer,
+            }}
           />
           <PlayerGroup
             title="Remplaçants"
@@ -611,7 +725,15 @@ function TacticsEditor({
             })}
             empty="Déposez ici jusqu'à 7 remplaçants"
             onDrop={moveToBench}
-            {...{ selectedSlot, slotPosByKey, secondaryOf, injuredIds, placePlayer }}
+            {...{
+              selectedSlot,
+              slotPosByKey,
+              secondaryOf,
+              injuredIds,
+              suspendedIds,
+              captainId,
+              placePlayer,
+            }}
           />
           <PlayerGroup
             title="Réservistes"
@@ -622,7 +744,15 @@ function TacticsEditor({
             )}
             empty="Aucun joueur en réserve"
             onDrop={moveToReserves}
-            {...{ selectedSlot, slotPosByKey, secondaryOf, injuredIds, placePlayer }}
+            {...{
+              selectedSlot,
+              slotPosByKey,
+              secondaryOf,
+              injuredIds,
+              suspendedIds,
+              captainId,
+              placePlayer,
+            }}
           />
         </div>
       </div>
@@ -641,6 +771,8 @@ function PlayerGroup({
   slotPosByKey,
   secondaryOf,
   injuredIds,
+  suspendedIds,
+  captainId,
   placePlayer,
 }: {
   title: string;
@@ -653,6 +785,8 @@ function PlayerGroup({
   slotPosByKey: Map<string, PositionCode>;
   secondaryOf: (player: SquadPlayer) => PositionCode[];
   injuredIds: Set<string>;
+  suspendedIds: Set<string>;
+  captainId: string;
   placePlayer: (slotKey: string, playerId: string) => void;
 }) {
   const targetPos = selectedSlot ? slotPosByKey.get(selectedSlot) : undefined;
@@ -702,10 +836,26 @@ function PlayerGroup({
                   <span className="w-7 font-mono text-[11px] font-semibold text-accent">
                     {player.primary_position}
                   </span>
-                  <span className="min-w-0 flex-1 truncate text-sm">
-                    {player.first_name} {player.last_name}
+                  <span className="flex min-w-0 flex-1 items-center gap-1.5 text-sm">
+                    <span className="min-w-0 truncate">
+                      {player.first_name} {player.last_name}
+                    </span>
                     {injuredIds.has(player.id) && (
-                      <span className="ml-1 text-xs text-destructive">✚</span>
+                      <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-destructive/15 px-1 py-0.5 text-[9px] font-semibold text-destructive">
+                        <HeartPulse className="size-3" />
+                        Blessé
+                      </span>
+                    )}
+                    {captainId === player.id && (
+                      <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-accent/20 px-1 py-0.5 text-[9px] font-semibold text-accent">
+                        <Crown className="size-3" />
+                        Cap.
+                      </span>
+                    )}
+                    {suspendedIds.has(player.id) && (
+                      <span className="ml-1 text-xs text-destructive" title="Suspendu">
+                        susp.
+                      </span>
                     )}
                   </span>
                   {compatibility !== null && (

@@ -129,6 +129,11 @@ const CITY_NAMES = [
   "Montcenis", "Valdoré", "Argental", "Louvigny", "Dracfort", "Solberg",
   "Varennes", "Hautefeuille", "Nérac-sur-Mer", "Bréval", "Cauteret", "Montdoré",
   "Azincourt", "Lavelanet", "Ferrières", "Granval", "Oissel", "Tournemine",
+  // Villes supplémentaires : deux divisions de 16 clubs.
+  "Corbières", "Ambrun", "Kerlouan", "Sablonne", "Mirabel", "Pontcarré",
+  "Estrelle", "Givrac", "Lunéville-Haute", "Brocéliande", "Castelroc", "Vauclair",
+  "Ombrevaux", "Penmarc'h", "Roquebelle", "Thionfort", "Ysernay", "Champlieu",
+  "Aubrac", "Morvanne", "Saint-Ilyan", "Belleroche", "Quimperlé-Neuf", "Darnac",
 ];
 
 const CLUB_SUFFIXES = [
@@ -161,6 +166,16 @@ const CLUB_COLORS: [string, string][] = [
   ["#1d4ed8", "#dbeafe"], // bleu roi / bleu pâle
   ["#b45309", "#fffbeb"], // bronze / ivoire
   ["#0f766e", "#ccfbf1"], // pin / menthe
+  ["#facc15", "#1e3a8a"], // jaune / bleu marine
+  ["#4d7c0f", "#fef9c3"], // olive / paille
+  ["#e879f9", "#3b0764"], // orchidée / aubergine
+  ["#38bdf8", "#7f1d1d"], // azur / grenat
+  ["#a16207", "#f0fdf4"], // moutarde / blanc
+  ["#166534", "#fde68a"], // sapin / or pâle
+  ["#f43f5e", "#f1f5f9"], // framboise / perle
+  ["#1e293b", "#f97316"], // nuit / orange
+  ["#57534e", "#fafaf9"], // taupe / blanc
+  ["#0369a1", "#f59e0b"], // océan / ambre
 ];
 
 export interface GeneratedClub {
@@ -171,10 +186,43 @@ export interface GeneratedClub {
   secondaryColor: string;
 }
 
-export function generateClubNames(rng: RNG, count: number): GeneratedClub[] {
-  const cities = [...CITY_NAMES];
+/** Abréviation de 3 lettres unique parmi celles déjà prises. */
+function uniqueShortName(city: string, taken: Set<string>): string {
+  const letters = city
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .replace(/[^A-Za-z]/g, "")
+    .toUpperCase();
+  const candidates = [letters.slice(0, 3)];
+  for (let i = 2; i < letters.length; i++) candidates.push(letters[0]! + letters[1]! + letters[i]!);
+  for (let i = 1; i < letters.length; i++) {
+    candidates.push(letters[0]! + letters[i]! + letters.at(-1)!);
+  }
+  for (const c of candidates) {
+    if (c.length === 3 && !taken.has(c)) return c;
+  }
+  let n = 2;
+  while (taken.has(`${letters.slice(0, 2)}${n}`)) n++;
+  return `${letters.slice(0, 2)}${n}`;
+}
+
+/**
+ * Noms de clubs fictifs. `existing` (noms et abréviations déjà utilisés dans le
+ * monde) évite les doublons quand une division est ajoutée à un monde existant.
+ */
+export function generateClubNames(
+  rng: RNG,
+  count: number,
+  existing: { names: Iterable<string>; shortNames: Iterable<string> } = {
+    names: [],
+    shortNames: [],
+  },
+): GeneratedClub[] {
+  const usedNames = [...existing.names];
+  const cities = CITY_NAMES.filter((city) => !usedNames.some((n) => n.startsWith(`${city} `)));
   const suffixes = [...CLUB_SUFFIXES];
   const colors = [...CLUB_COLORS];
+  const takenShort = new Set(existing.shortNames);
   const result: GeneratedClub[] = [];
 
   for (let i = 0; i < count && cities.length > 0; i++) {
@@ -182,13 +230,17 @@ export function generateClubNames(rng: RNG, count: number): GeneratedClub[] {
     const city = cities.splice(cityIdx, 1)[0]!;
     const suffixIdx = Math.floor(rng() * suffixes.length);
     const suffix = suffixes.splice(suffixIdx, 1)[0] ?? "FC";
+    // Les couleurs sont réutilisées si la palette est épuisée.
+    if (colors.length === 0) colors.push(...CLUB_COLORS);
     const colorIdx = Math.floor(rng() * colors.length);
     const [primary, secondary] = colors.splice(colorIdx, 1)[0]!;
 
     const name = `${city} ${suffix}`;
+    const shortName = uniqueShortName(city, takenShort);
+    takenShort.add(shortName);
     result.push({
       name,
-      shortName: city.slice(0, 3).toUpperCase(),
+      shortName,
       slug: name
         .toLowerCase()
         .normalize("NFD")

@@ -104,12 +104,14 @@ async function ensureGroups(
   // Saison de championnat précédente (label N-1).
   const prevStartYear = Number(leagueLabel.slice(0, 4)) - 1;
   const prevLabel = `${prevStartYear}/${String((prevStartYear + 1) % 100).padStart(2, "0")}`;
+  // Seule l'Élite (niveau 1) qualifie pour la coupe continentale.
   const { data: prevSeasons } = await admin
     .from("seasons")
-    .select("id, competition:competitions!inner(type)")
+    .select("id, competition:competitions!inner(type, level)")
     .eq("world_id", worldId)
     .eq("label", prevLabel)
-    .eq("competition.type", "league");
+    .eq("competition.type", "league")
+    .eq("competition.level", 1);
 
   let ranked: string[] = [];
   if (prevSeasons?.[0]) {
@@ -124,8 +126,9 @@ async function ensureGroups(
   if (ranked.length < 8) {
     const { data: clubs } = await admin
       .from("clubs")
-      .select("id")
+      .select("id, competition:competitions!inner(level)")
       .eq("world_id", worldId)
+      .eq("competition.level", 1)
       .order("reputation", { ascending: false });
     ranked = (clubs ?? []).map((c) => c.id);
   }

@@ -11,7 +11,10 @@ export const Route = createFileRoute("/_authenticated/effectif")({
   head: () => ({
     meta: [
       { title: "Effectif — Matchday" },
-      { name: "description", content: "Votre effectif détaillé : attributs, forme et contrats." },
+      {
+        name: "description",
+        content: "Votre effectif détaillé : statistiques de saison, attributs, forme et contrats.",
+      },
     ],
   }),
   component: SquadPage,
@@ -46,6 +49,8 @@ const formatMoney = (v: number) =>
     maximumFractionDigits: 0,
     notation: "compact",
   }).format(v);
+
+const formatRating = (v: number | null) => (v === null ? "—" : v.toFixed(1).replace(".", ","));
 
 function SquadPage() {
   const fetchSquad = useServerFn(getSquad);
@@ -85,6 +90,20 @@ function SquadPage() {
                 {label.toUpperCase()}
               </h2>
               <div className="overflow-hidden rounded-lg border border-border">
+                <div className="hidden grid-cols-[2.2rem_minmax(10rem,1.7fr)_3rem_4rem_5rem_3.4rem_3.4rem_3rem_3rem_5rem] items-center gap-3 border-b border-border bg-secondary/50 px-4 py-2 text-[10px] uppercase tracking-wide text-muted-foreground lg:grid">
+                  <span className="text-center">Niv. / Pot.</span>
+                  <span>Joueur</span>
+                  <span className="text-center">Forme</span>
+                  <span>État</span>
+                  <span className="text-right">Valeur</span>
+                  <span className="text-right">Moy.</span>
+                  <span className="text-center">Matchs</span>
+                  <span className="text-center">Buts</span>
+                  <span className="text-center" title="Passes décisives">
+                    PD
+                  </span>
+                  <span className="text-right">Salaire</span>
+                </div>
                 {players.map((p, i) => (
                   <PlayerRow
                     key={p.id}
@@ -121,7 +140,7 @@ function PlayerRow({
     <Link
       to="/joueur/$playerId"
       params={{ playerId: player.id }}
-      className={`grid grid-cols-[2.2rem_1fr_auto] items-center gap-3 px-4 py-3 transition-colors hover:bg-secondary/60 sm:grid-cols-[2.2rem_1.6fr_3rem_4rem_5rem_5rem] ${
+      className={`grid grid-cols-[2.2rem_1fr_auto] items-center gap-3 px-4 py-3 transition-colors hover:bg-secondary/60 sm:grid-cols-[2.2rem_1.6fr_3rem_4rem_5rem_5rem] lg:grid-cols-[2.2rem_minmax(10rem,1.7fr)_3rem_4rem_5rem_3.4rem_3.4rem_3rem_3rem_5rem] ${
         striped ? "bg-card/40" : "bg-card/70"
       }`}
     >
@@ -152,6 +171,10 @@ function PlayerRow({
           {age} ans
           {contract && ` · fin ${contract.end_date.slice(0, 4)}`}
         </p>
+        <p className="mt-1 text-[10px] font-mono text-muted-foreground lg:hidden">
+          Moy. {formatRating(player.stats.averageRating)} · {player.stats.appearances} MJ ·{" "}
+          {player.stats.goals} buts · {player.stats.assists} passes D
+        </p>
       </div>
       <span className="hidden text-center font-mono text-sm text-muted-foreground sm:block">
         {player.form}
@@ -166,6 +189,24 @@ function PlayerRow({
       </div>
       <span className="hidden text-right font-mono text-xs text-accent sm:block">
         {formatMoney(player.market_value)}
+      </span>
+      <span className="hidden text-right font-mono text-xs text-foreground lg:block">
+        {formatRating(player.stats.averageRating)}
+      </span>
+      <span
+        className="hidden text-center font-mono text-xs text-foreground lg:block"
+        title={`${player.stats.appearances} matchs joués`}
+      >
+        {player.stats.appearances}
+      </span>
+      <span className="hidden text-center font-mono text-xs text-foreground lg:block" title="Buts">
+        {player.stats.goals}
+      </span>
+      <span
+        className="hidden text-center font-mono text-xs text-foreground lg:block"
+        title="Passes décisives"
+      >
+        {player.stats.assists}
       </span>
       <span className="text-right font-mono text-xs text-muted-foreground">
         {contract ? `${formatMoney(contract.weekly_wage)}/sem` : "—"}

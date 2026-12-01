@@ -1,14 +1,24 @@
+import { useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Crosshair } from "lucide-react";
 import { getPlayerDetail } from "@/lib/player.functions";
 import { AppShell } from "@/components/AppShell";
+import { ContractNegotiationDialog } from "@/components/ContractNegotiationDialog";
+import { InjuryCareCard } from "@/components/InjuryCareCard";
+import { activeInjury } from "@/engine/injuries";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { POSITION_LABELS, type PositionCode } from "@/engine/positions";
-import { formatMoney, ageAt, SQUAD_STATUS_LABELS } from "@/lib/format";
+import { ROLE_LABELS } from "@/engine/contracts";
+import {
+  formatMoney,
+  ageAt,
+  SQUAD_STATUS_LABELS,
+  OFFER_STATUS_LABELS,
+} from "@/lib/format";
 
 export const Route = createFileRoute("/_authenticated/joueur/$playerId")({
   head: () => ({
@@ -171,6 +181,9 @@ function PlayerPage() {
     queryKey: ["player", playerId],
     queryFn: () => fetchDetail({ data: { playerId } }),
   });
+  const queryClient = useQueryClient();
+  const [negotiating, setNegotiating] = useState(false);
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ["player", playerId] });
 
   if (isLoading || !data) {
     return (
@@ -183,10 +196,15 @@ function PlayerPage() {
   const {
     player,
     contract,
+    contractOutlook,
     injuries,
     seasonStats,
+    careerStats,
+    careerSeasons,
+    currentSeasonLabel,
     recentMatches,
     transfers,
+    playerOffers,
     progress,
     gameDate,
     isOwnClub,
@@ -201,6 +219,8 @@ function PlayerPage() {
   } | null;
   const isGk = player.primary_position === "GK";
   const age = ageAt(player.birth_date, gameDate);
+  // Seule une blessure dont le retour est à venir compte (l'historique reste).
+  const currentInjury = activeInjury(injuries, gameDate);
 
   const radarAxes = isGk
     ? [
@@ -243,10 +263,10 @@ function PlayerPage() {
               <h1 className="font-display text-2xl font-semibold">
                 {player.first_name} {player.last_name}
               </h1>
-              {injuries.length > 0 && (
+              {currentInjury && (
                 <Badge variant="destructive">
                   <Crosshair className="mr-1 size-3" />
-                  Blessé — retour {injuries[0]!.return_date}
+                  Blessé — retour {currentInjury.return_date}
                 </Badge>
               )}
             </div>
@@ -287,6 +307,17 @@ function PlayerPage() {
         </CardContent>
       </Card>
 
+      {currentInjury && (
+        <div className="mb-6 animate-in-up">
+          <InjuryCareCard
+            injury={currentInjury}
+            gameDate={gameDate}
+            canTreat={isOwnClub}
+            onTreated={refresh}
+          />
+        </div>
+      )}
+
       <div className="grid gap-6 lg:grid-cols-2">
         {/* Radar */}
         <Card className="animate-in-up border-border bg-card/70">
@@ -326,7 +357,7 @@ function PlayerPage() {
           <Card className="animate-in-up border-border bg-card/70">
             <CardHeader>
               <CardTitle className="font-mono text-xs tracking-[0.25em] text-accent">
-                SAISON EN COURS
+                SAISON EN COURS{currentSeasonLabel ? ` · ${currentSeasonLabel}` : ""}
               </CardTitle>
             </CardHeader>
             <CardContent className="grid grid-cols-5 gap-3 text-center">
@@ -359,30 +390,81 @@ function PlayerPage() {
                 CONTRAT
               </CardTitle>
             </CardHeader>
-            <CardContent className="grid grid-cols-3 gap-3 text-center">
-              {[
-                {
-                  label: "Salaire",
-                  value: contract ? `${formatMoney(contract.weekly_wage)}/sem` : "—",
-                },
-                { label: "Échéance", value: contract ? contract.end_date : "—" },
-                {
-                  label: "Statut",
-                  value: contract
-                    ? (SQUAD_STATUS_LABELS[contract.squad_status] ?? contract.squad_status)
-                    : "—",
-                },
-              ].map((s) => (
-                <div
-                  key={s.label}
-                  className="rounded-md border border-border bg-background/40 py-3"
-                >
-                  <p className="text-sm font-medium text-foreground">{s.value}</p>
-                  <p className="mt-1 font-mono text-[10px] tracking-widest text-muted-foreground">
-                    {s.label.toUpperCase()}
+            <CardContent className="space-y-4">
+              {contract ? (
+                <div className="grid grid-cols-2 gap-3 text-center">
+                  {[
+                    { label: "Début", value: contract.start_date },
+                    { label: "Salaire", value: `${formatMoney(contract.weekly_wage)}/sem` },
+                    { label: "Échéance", value: contract.end_date },
+                    {
+                      label: "Statut",
+                      value: SQUAD_STATUS_LABELS[contract.squad_status] ?? contract.squad_status,
+                    },
+                  ].map((item) => (
+                    <div
+                      key={item.label}
+                      className="rounded-md border border-border bg-background/40 py-3"
+                    >
+                      <p className="text-sm font-medium text-foreground">{item.value}</p>
+                      <p className="mt-1 font-mono text-[10px] tracking-widest text-muted-foreground">
+                        {item.label.toUpperCase()}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-sm text-muted-foreground">Aucun contrat enregistré.</p>
+              )}
+
+              {contractOutlook && (
+                <div className="rounded-md border border-border bg-background/40 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      Intérêt pour {contractOutlook.clubName}
+                    </p>
+                    <Badge variant={contractOutlook.refusal ? "destructive" : "secondary"}>
+                      {contractOutlook.refusal
+                        ? "Refuse de négocier"
+                        : contractOutlook.mode === "renewal"
+                          ? "Ouvert à prolonger"
+                          : "Ouvert à discuter"}
+                    </Badge>
+                  </div>
+                  {contractOutlook.refusal ? (
+                    <p className="mt-2 text-sm text-muted-foreground">
+                      {contractOutlook.refusal}
+                    </p>
+                  ) : contractOutlook.demand ? (
+                    <p className="mt-2 text-sm text-muted-foreground">
+                      Rôle visé :{" "}
+                      <span className="font-medium text-foreground">
+                        {ROLE_LABELS[contractOutlook.demand.role]}
+                      </span>
+                      {" · "}
+                      Salaire demandé :{" "}
+                      <span className="font-medium text-foreground">
+                        {formatMoney(contractOutlook.demand.weeklyWage)}/sem
+                      </span>
+                      {" · "}
+                      Durée souhaitée :{" "}
+                      <span className="font-medium text-foreground">
+                        {contractOutlook.demand.years} an
+                        {contractOutlook.demand.years > 1 ? "s" : ""}
+                      </span>
+                    </p>
+                  ) : null}
+                  <p className="mt-2 text-[11px] text-muted-foreground">
+                    Indication basée sur les règles de négociation du jeu, sans garantie de signature.
                   </p>
                 </div>
-              ))}
+              )}
+
+              {isOwnClub && contract && (
+                <Button size="sm" variant="outline" onClick={() => setNegotiating(true)}>
+                  Prolonger le contrat
+                </Button>
+              )}
             </CardContent>
           </Card>
         </div>
@@ -508,7 +590,115 @@ function PlayerPage() {
         </Card>
       )}
 
-      {/* Derniers matchs + carrière */}
+      <Card className="mt-6 animate-in-up border-border bg-card/70">
+        <CardHeader className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <CardTitle className="font-mono text-xs tracking-[0.25em] text-accent">
+              STATS PAR SAISON ET CLUB
+            </CardTitle>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Toutes compétitions · {careerStats.apps} matchs en carrière · {careerStats.goals} buts
+              · {careerStats.assists} passes décisives · {careerStats.minutes} minutes · note moy.{" "}
+              {careerStats.avgRating?.toFixed(1).replace(".", ",") ?? "—"}
+            </p>
+          </div>
+        </CardHeader>
+        <CardContent>
+          {careerSeasons.length === 0 ? (
+            <p className="text-sm text-muted-foreground">Aucune statistique de match enregistrée.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[42rem] text-sm">
+                <thead>
+                  <tr className="border-b border-border text-left text-xs uppercase text-muted-foreground">
+                    <th className="px-3 py-2">Saison</th>
+                    <th className="px-3 py-2">Club</th>
+                    <th className="px-3 py-2 text-center">Matchs</th>
+                    <th className="px-3 py-2 text-center">Buts</th>
+                    <th className="px-3 py-2 text-center">Passes D.</th>
+                    <th className="px-3 py-2 text-center">Minutes</th>
+                    <th className="px-3 py-2 text-center">Note moy.</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {careerSeasons.map((season) => (
+                    <tr
+                      key={`${season.seasonId}:${season.clubId}`}
+                      className="border-b border-border/50 last:border-0"
+                    >
+                      <td className="px-3 py-2 font-medium">{season.label}</td>
+                      <td className="px-3 py-2">{season.clubName}</td>
+                      <td className="px-3 py-2 text-center font-mono">{season.apps}</td>
+                      <td className="px-3 py-2 text-center font-mono">{season.goals}</td>
+                      <td className="px-3 py-2 text-center font-mono">{season.assists}</td>
+                      <td className="px-3 py-2 text-center font-mono">{season.minutes}</td>
+                      <td className="px-3 py-2 text-center font-mono">
+                        {season.avgRating?.toFixed(1).replace(".", ",") ?? "—"}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card className="mt-6 animate-in-up border-border bg-card/70">
+        <CardHeader>
+          <CardTitle className="font-mono text-xs tracking-[0.25em] text-accent">
+            OFFRES DE TRANSFERT
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          {playerOffers.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              Aucune offre de transfert enregistrée pour ce joueur.
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {playerOffers.map((offer) => {
+                const fromClub = offer.fromClub as { name?: string } | null;
+                const toClub = offer.toClub as { name?: string } | null;
+                return (
+                  <div
+                    key={offer.id}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-background/40 px-3 py-2 text-sm"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-medium">
+                        {fromClub?.name ?? "Club acheteur"} → {toClub?.name ?? "Club vendeur"}
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        {offer.created_at.slice(0, 10)}
+                        {offer.counter_amount != null && offer.status === "countered"
+                          ? ` · Contre-offre : ${formatMoney(offer.counter_amount)}`
+                          : ""}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-xs">{formatMoney(offer.amount)}</span>
+                      <Badge
+                        variant={
+                          offer.status === "accepted" || offer.status === "agreed"
+                            ? "default"
+                            : offer.status === "rejected"
+                              ? "destructive"
+                              : "secondary"
+                        }
+                      >
+                        {OFFER_STATUS_LABELS[offer.status] ?? offer.status}
+                      </Badge>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Derniers matchs + transferts */}
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
         <Card className="animate-in-up border-border bg-card/70">
           <CardHeader>
@@ -518,7 +708,7 @@ function PlayerPage() {
           </CardHeader>
           <CardContent>
             {recentMatches.length === 0 ? (
-              <p className="text-sm text-muted-foreground">Aucun match joué cette saison.</p>
+              <p className="text-sm text-muted-foreground">Aucun match joué.</p>
             ) : (
               <div className="space-y-2">
                 {recentMatches.map((row) => {
@@ -557,7 +747,7 @@ function PlayerPage() {
         <Card className="animate-in-up border-border bg-card/70">
           <CardHeader>
             <CardTitle className="font-mono text-xs tracking-[0.25em] text-accent">
-              CARRIÈRE
+              TRANSFERTS
             </CardTitle>
           </CardHeader>
           <CardContent>
@@ -584,6 +774,13 @@ function PlayerPage() {
           </CardContent>
         </Card>
       </div>
+
+      <ContractNegotiationDialog
+        playerId={isOwnClub ? player.id : null}
+        open={negotiating}
+        onOpenChange={setNegotiating}
+        onSigned={refresh}
+      />
     </AppShell>
   );
 }

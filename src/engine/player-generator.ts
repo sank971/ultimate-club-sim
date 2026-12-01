@@ -69,7 +69,7 @@ export interface GeneratedPlayer {
 }
 
 /** Attributs clés par poste, utilisés pour le calcul de l'overall. */
-const KEY_ATTRIBUTES: Record<PositionCode, (keyof GeneratedPlayerAttributes)[]> = {
+export const KEY_ATTRIBUTES: Record<PositionCode, (keyof GeneratedPlayerAttributes)[]> = {
   GK: ["reflexes", "diving", "handling", "one_on_ones", "gk_positioning", "kicking", "aerial_ability"],
   RB: ["pace", "stamina", "tackling", "crossing", "positioning", "anticipation"],
   CB: ["strength", "tackling", "positioning", "aerial_ability", "jumping", "anticipation", "concentration"],
@@ -145,12 +145,14 @@ export function generatePlayer(
   position: PositionCode,
   quality: number, // 40-90 : niveau moyen visé
   refDate: string,
+  /** Âge imposé (jeunes recrues) ; sinon tiré selon une distribution réaliste. */
+  forcedAge?: number,
 ): GeneratedPlayer {
   const nationality: Nationality = chance(rng, 0.55)
     ? "France"
     : pick(rng, NATIONALITIES);
   const { firstName, lastName } = generatePlayerName(rng, nationality);
-  const age = ageFromQuality(rng);
+  const age = forcedAge ?? ageFromQuality(rng);
 
   // Potentiel : >= overall, plus haut pour les jeunes.
   const potential =

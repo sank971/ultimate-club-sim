@@ -24,7 +24,8 @@ export const OFFER_STATUS_LABELS: Record<string, string> = {
   pending: "En attente",
   accepted: "Acceptée",
   rejected: "Refusée",
-  countered: "Contre-offre",
+  countered: "Contre-offre reçue",
+  agreed: "Accord — contrat à négocier",
 };
 
 export const FINANCE_CATEGORY_LABELS: Record<string, string> = {
@@ -33,4 +34,8 @@ export const FINANCE_CATEGORY_LABELS: Record<string, string> = {
   transfer_in: "Vente de joueur",
   transfer_out: "Achat de joueur",
   shirt_sales: "Ventes de maillots",
+  medical: "Soins médicaux",
+  signing_bonus: "Prime à la signature",
+  prize: "Primes",
+  sponsor: "Sponsor",
 };

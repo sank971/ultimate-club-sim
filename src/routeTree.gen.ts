@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as AuthenticatedRouteRouteImport } from './routes/_authenticated/route'
 import { Route as AuthRouteImport } from './routes/auth'
 import { Route as AuthenticatedClubRouteImport } from './routes/_authenticated/club'
+import { Route as AuthenticatedDirectRouteImport } from './routes/_authenticated/direct'
 import { Route as AuthenticatedEffectifRouteImport } from './routes/_authenticated/effectif'
 import { Route as AuthenticatedEntrainementRouteImport } from './routes/_authenticated/entrainement'
 import { Route as AuthenticatedFinancesRouteImport } from './routes/_authenticated/finances'
@@ -41,6 +42,11 @@ const AuthRoute = AuthRouteImport.update({
 const AuthenticatedClubRoute = AuthenticatedClubRouteImport.update({
   id: '/club',
   path: '/club',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
+const AuthenticatedDirectRoute = AuthenticatedDirectRouteImport.update({
+  id: '/direct',
+  path: '/direct',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
 const AuthenticatedEffectifRoute = AuthenticatedEffectifRouteImport.update({
@@ -100,6 +106,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/auth': typeof AuthRoute
   '/club': typeof AuthenticatedClubRoute
+  '/direct': typeof AuthenticatedDirectRoute
   '/effectif': typeof AuthenticatedEffectifRoute
   '/entrainement': typeof AuthenticatedEntrainementRoute
   '/finances': typeof AuthenticatedFinancesRoute
@@ -115,6 +122,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/auth': typeof AuthRoute
   '/club': typeof AuthenticatedClubRoute
+  '/direct': typeof AuthenticatedDirectRoute
   '/effectif': typeof AuthenticatedEffectifRoute
   '/entrainement': typeof AuthenticatedEntrainementRoute
   '/finances': typeof AuthenticatedFinancesRoute
@@ -132,6 +140,7 @@ export interface FileRoutesById {
   '/_authenticated': typeof AuthenticatedRouteRouteWithChildren
   '/auth': typeof AuthRoute
   '/_authenticated/club': typeof AuthenticatedClubRoute
+  '/_authenticated/direct': typeof AuthenticatedDirectRoute
   '/_authenticated/effectif': typeof AuthenticatedEffectifRoute
   '/_authenticated/entrainement': typeof AuthenticatedEntrainementRoute
   '/_authenticated/finances': typeof AuthenticatedFinancesRoute
@@ -149,6 +158,7 @@ export interface FileRouteTypes {
     | '/'
     | '/auth'
     | '/club'
+    | '/direct'
     | '/effectif'
     | '/entrainement'
     | '/finances'
@@ -164,6 +174,7 @@ export interface FileRouteTypes {
     | '/'
     | '/auth'
     | '/club'
+    | '/direct'
     | '/effectif'
     | '/entrainement'
     | '/finances'
@@ -180,6 +191,7 @@ export interface FileRouteTypes {
     | '/_authenticated'
     | '/auth'
     | '/_authenticated/club'
+    | '/_authenticated/direct'
     | '/_authenticated/effectif'
     | '/_authenticated/entrainement'
     | '/_authenticated/finances'
@@ -226,6 +238,13 @@ declare module '@tanstack/react-router' {
       path: '/club'
       fullPath: '/club'
       preLoaderRoute: typeof AuthenticatedClubRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/direct': {
+      id: '/_authenticated/direct'
+      path: '/direct'
+      fullPath: '/direct'
+      preLoaderRoute: typeof AuthenticatedDirectRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/effectif': {
@@ -303,6 +322,7 @@ declare module '@tanstack/react-router' {
 
 interface AuthenticatedRouteRouteChildren {
   AuthenticatedClubRoute: typeof AuthenticatedClubRoute
+  AuthenticatedDirectRoute: typeof AuthenticatedDirectRoute
   AuthenticatedEffectifRoute: typeof AuthenticatedEffectifRoute
   AuthenticatedEntrainementRoute: typeof AuthenticatedEntrainementRoute
   AuthenticatedFinancesRoute: typeof AuthenticatedFinancesRoute
@@ -317,6 +337,7 @@ interface AuthenticatedRouteRouteChildren {
 
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedClubRoute: AuthenticatedClubRoute,
+  AuthenticatedDirectRoute: AuthenticatedDirectRoute,
   AuthenticatedEffectifRoute: AuthenticatedEffectifRoute,
   AuthenticatedEntrainementRoute: AuthenticatedEntrainementRoute,
   AuthenticatedFinancesRoute: AuthenticatedFinancesRoute,

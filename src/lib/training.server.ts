@@ -11,6 +11,8 @@ import { computeMarketValue, computeOverall } from "@/engine/player-generator";
 import type { GeneratedPlayerAttributes } from "@/engine/player-generator";
 import type { PositionCode } from "@/engine/positions";
 import type { RNG } from "@/engine/rng";
+import { drawInjury } from "@/engine/injuries";
+import { injuryInsertRow } from "./injuries.server";
 import type { Database } from "@/integrations/supabase/types";
 
 type Admin = typeof supabaseAdmin;
@@ -25,12 +27,6 @@ function ageAt(birthDate: string, refDate: string): number {
     (ref.getUTCMonth() === birth.getUTCMonth() && ref.getUTCDate() < birth.getUTCDate());
   if (beforeBirthday) age -= 1;
   return age;
-}
-
-function addDays(date: string, days: number): string {
-  const d = new Date(`${date}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
 }
 
 export interface TrainingEffectsSummary {
@@ -152,13 +148,14 @@ export async function applyWeeklyTraining(
     }
 
     if (result.injuryDays > 0) {
-      await admin.from("player_injuries").insert({
-        player_id: player.id,
-        type: "entrainement",
-        severity: "legere",
-        occurred_on: gameDate,
-        return_date: addDays(gameDate, result.injuryDays),
+      // Lésion de surcharge tirée dans le catalogue (type et gravité réels).
+      const drawn = drawInjury(rng, "overuse", {
+        age,
+        injuryResistance: hid.injury_resistance,
+        fatigue: player.fatigue + result.fatigueDelta,
+        condition: 100,
       });
+      await admin.from("player_injuries").insert(injuryInsertRow(player.id, drawn, gameDate));
       summary.injuries.push(name);
     }
   }

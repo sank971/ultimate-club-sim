@@ -38,9 +38,32 @@ export const getTrainingSetup = createServerFn({ method: "GET" })
           .in("player_id", ids)
       : { data: [] };
 
+    const progressFrom = new Date(`${gameDate}T00:00:00Z`);
+    progressFrom.setUTCDate(progressFrom.getUTCDate() - 28);
+    const progressFromDate = progressFrom.toISOString().slice(0, 10);
+    const { data: progress, error: progressError } = ids.length
+      ? await context.supabase
+          .from("player_progress")
+          .select("player_id, attribute, old_value, new_value, occurred_on")
+          .in("player_id", ids)
+          .gte("occurred_on", progressFromDate)
+          .lte("occurred_on", gameDate)
+          .order("occurred_on", { ascending: false })
+      : { data: [], error: null };
+    if (progressError) throw new Error(`Progression des joueurs: ${progressError.message}`);
+
     const trainingByPlayer = new Map(
       (training ?? []).map((t) => [t.player_id, { focus: t.focus, intensity: t.intensity }]),
     );
+    const progressByPlayer = new Map<
+      string,
+      NonNullable<typeof progress>[number][]
+    >();
+    for (const entry of progress ?? []) {
+      const entries = progressByPlayer.get(entry.player_id) ?? [];
+      entries.push(entry);
+      progressByPlayer.set(entry.player_id, entries);
+    }
 
     return {
       gameDate,
@@ -49,6 +72,7 @@ export const getTrainingSetup = createServerFn({ method: "GET" })
         potential: (p.hidden as { potential: number } | null)?.potential ?? null,
         focus: trainingByPlayer.get(p.id)?.focus ?? "balanced",
         intensity: trainingByPlayer.get(p.id)?.intensity ?? "normal",
+        progress: progressByPlayer.get(p.id) ?? [],
       })),
     };
   });

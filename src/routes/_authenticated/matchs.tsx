@@ -38,6 +38,8 @@ const EVENT_ICONS: Record<string, string> = {
   yellow_card: "🟨",
   red_card: "🟥",
   injury: "🩹",
+  substitution: "🔁",
+  tactic_change: "📋",
 };
 
 function MatchesPage() {

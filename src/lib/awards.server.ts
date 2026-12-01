@@ -4,6 +4,7 @@
 // puis persistées dans season_awards et annoncées dans les news.
 
 import type { supabaseAdmin } from "@/integrations/supabase/client.server";
+import { fetchAllRows } from "./pagination.server";
 
 type Admin = typeof supabaseAdmin;
 
@@ -52,20 +53,17 @@ export async function computeSeasonAwards(
     .eq("season_id", leagueSeasonId);
   if ((alreadyDone ?? 0) > 0) return [];
 
-  // Stats joueurs de la saison (via le match -> saison).
-  const { data: seasonMatches } = await admin
-    .from("matches")
-    .select("id")
-    .eq("season_id", leagueSeasonId)
-    .eq("status", "played");
-  const matchIds = (seasonMatches ?? []).map((m) => m.id);
-  if (matchIds.length === 0) return [];
-
-  const { data: mp } = await admin
-    .from("match_players")
-    .select("player_id, club_id, goals, assists, rating")
-    .in("match_id", matchIds);
-  if (!mp || mp.length === 0) return [];
+  // Stats joueurs de la saison (via le match -> saison), lues en entier : une
+  // saison dépasse le plafond de 1 000 lignes par réponse de l'API.
+  const mp = await fetchAllRows((from, to) =>
+    admin
+      .from("match_players")
+      .select("player_id, club_id, goals, assists, rating, match:matches!inner(season_id)")
+      .eq("match.season_id", leagueSeasonId)
+      .order("id")
+      .range(from, to),
+  );
+  if (mp.length === 0) return [];
 
   interface Agg {
     clubId: string;

@@ -1,14 +1,11 @@
-// Ventes hebdomadaires de maillots et récupération naturelle de fatigue :
-// exécuté après chaque journée simulée. La popularité elle-même est mise à
-// jour match par match dans matchday.server.ts.
+// Ventes hebdomadaires de maillots : exécuté après chaque journée simulée.
+// La popularité elle-même est mise à jour match par match dans
+// matchday.server.ts ; la récupération physique dans fitness.server.ts.
 
 import type { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { estimateWeeklyShirtSales } from "@/engine/popularity";
 
 type Admin = typeof supabaseAdmin;
-
-/** Récupération naturelle hebdomadaire de la fatigue (tous les joueurs). */
-export const WEEKLY_FATIGUE_RECOVERY = 3;
 
 export interface ClubShirtSales {
   clubId: string;
@@ -17,21 +14,24 @@ export interface ClubShirtSales {
   topSeller: string | null;
 }
 
-/**
- * Calcule et crédite les ventes de maillots de chaque club du monde, puis
- * applique la récupération hebdomadaire de fatigue à tous les joueurs.
- */
+/** Calcule et crédite les ventes de maillots de chaque club du monde. */
 export async function processWeeklyShirtSales(
   admin: Admin,
-  params: { worldId: string; seasonId: string; gameDate: string; clubIds: string[] },
+  params: {
+    worldId: string;
+    seasonIdByClub: Map<string, string>;
+    defaultSeasonId: string;
+    gameDate: string;
+    clubIds: string[];
+  },
 ): Promise<ClubShirtSales[]> {
-  const { worldId, seasonId, gameDate, clubIds } = params;
+  const { worldId, seasonIdByClub, defaultSeasonId, gameDate, clubIds } = params;
 
   const [{ data: clubs }, { data: players }] = await Promise.all([
     admin.from("clubs").select("id, balance, supporters").in("id", clubIds),
     admin
       .from("players")
-      .select("id, club_id, first_name, last_name, popularity, fatigue")
+      .select("id, club_id, first_name, last_name, popularity")
       .eq("world_id", worldId)
       .in("club_id", clubIds),
   ]);
@@ -61,7 +61,7 @@ export async function processWeeklyShirtSales(
       .eq("id", club.id);
     rows.push({
       club_id: club.id,
-      season_id: seasonId,
+      season_id: seasonIdByClub.get(club.id) ?? defaultSeasonId,
       category: "shirt_sales",
       amount: revenue,
       description: `Boutique — ${shirts} maillots vendus cette semaine`,
@@ -78,20 +78,6 @@ export async function processWeeklyShirtSales(
   if (rows.length > 0) {
     const { error } = await admin.from("club_finances").insert(rows);
     if (error) throw new Error(`Maillots: ${error.message}`);
-  }
-
-  // Récupération naturelle de la fatigue, regroupée par nouvelle valeur
-  // pour limiter le nombre de requêtes.
-  const byNewValue = new Map<number, string[]>();
-  for (const p of players ?? []) {
-    if (p.fatigue <= 0) continue;
-    const next = Math.max(0, p.fatigue - WEEKLY_FATIGUE_RECOVERY);
-    const list = byNewValue.get(next) ?? [];
-    list.push(p.id);
-    byNewValue.set(next, list);
-  }
-  for (const [value, ids] of byNewValue) {
-    await admin.from("players").update({ fatigue: value }).in("id", ids);
   }
 
   return results;

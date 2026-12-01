@@ -1,22 +1,64 @@
-// Coupe nationale à élimination directe : 16 clubs, 4 tours (8es, quarts,
-// demis, finale). Les tours sont programmés sur des journées de championnat
-// fixes (5, 12, 19, 26) et joués en même temps que la journée. En cas d'égalité,
-// une séance de tirs au but départage les clubs.
+// Coupe nationale à élimination directe ouverte à tous les clubs du monde :
+// 4 tours pour 16 clubs (8es → finale), 5 tours pour 32 clubs (16es → finale).
+// Les tours sont programmés sur des journées de championnat fixes et joués en
+// même temps que la journée. En cas d'égalité, tirs au but.
 
 import type { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { mulberry32, hashSeed } from "@/engine/rng";
 
 type Admin = typeof supabaseAdmin;
 
-/** Journée de championnat déclenchant chaque tour de coupe. */
-const ROUND_SCHEDULE: Record<number, number> = { 1: 5, 2: 12, 3: 19, 4: 26 };
-
-export const CUP_ROUND_LABELS: Record<number, string> = {
-  1: "8es de finale",
-  2: "Quarts de finale",
-  3: "Demi-finales",
-  4: "Finale",
+/** Journée de championnat déclenchant chaque tour, selon le nombre de tours
+ * (évite les journées de coupe continentale : 3, 10, 17, 22, 28). */
+const ROUND_SCHEDULES: Record<number, Record<number, number>> = {
+  4: { 1: 5, 2: 12, 3: 19, 4: 26 },
+  5: { 1: 5, 2: 9, 3: 13, 4: 19, 5: 26 },
 };
+
+const LABELS_FROM_FINAL = [
+  "Finale",
+  "Demi-finales",
+  "Quarts de finale",
+  "8es de finale",
+  "16es de finale",
+  "32es de finale",
+];
+
+/** Nombre de tours pour un nombre de participants. */
+export function cupRoundCount(participants: number): number {
+  return Math.max(1, Math.ceil(Math.log2(Math.max(2, participants))));
+}
+
+/** Libellés des tours (1 = premier tour) pour une coupe de `totalRounds` tours. */
+export function cupRoundLabels(totalRounds: number): Record<number, string> {
+  const labels: Record<number, string> = {};
+  for (let round = 1; round <= totalRounds; round++) {
+    labels[round] = LABELS_FROM_FINAL[totalRounds - round] ?? `Tour ${round}`;
+  }
+  return labels;
+}
+
+/** Libellés d'une coupe à 16 clubs (compatibilité). */
+export const CUP_ROUND_LABELS = cupRoundLabels(4);
+
+/** Nombre de tours d'une saison de coupe (tirage déjà fait ou clubs du monde). */
+export async function cupSeasonRounds(
+  admin: Admin,
+  cupSeasonId: string,
+  worldId: string,
+): Promise<number> {
+  const { count: firstRound } = await admin
+    .from("matches")
+    .select("id", { count: "exact", head: true })
+    .eq("season_id", cupSeasonId)
+    .eq("matchday", 1);
+  if ((firstRound ?? 0) > 0) return cupRoundCount((firstRound ?? 0) * 2);
+  const { count: clubs } = await admin
+    .from("clubs")
+    .select("id", { count: "exact", head: true })
+    .eq("world_id", worldId);
+  return cupRoundCount(clubs ?? 16);
+}
 
 export const CUP_NAME = "Coupe de Francie";
 
@@ -146,8 +188,11 @@ export async function findDueCupRound(
     params.leagueStartedOn,
   );
 
-  for (let round = 1; round <= 4; round++) {
-    if (ROUND_SCHEDULE[round]! > params.leagueMatchday) break;
+  const totalRounds = await cupSeasonRounds(admin, cupSeasonId, params.worldId);
+  const schedule = ROUND_SCHEDULES[totalRounds] ?? ROUND_SCHEDULES[4]!;
+  const labels = cupRoundLabels(totalRounds);
+  for (let round = 1; round <= totalRounds; round++) {
+    if ((schedule[round] ?? 99) > params.leagueMatchday) break;
     const { count } = await admin
       .from("matches")
       .select("id", { count: "exact", head: true })
@@ -155,7 +200,7 @@ export async function findDueCupRound(
       .eq("matchday", round)
       .eq("status", "played");
     if ((count ?? 0) === 0) {
-      return { cupSeasonId, competitionId, round, label: CUP_ROUND_LABELS[round]! };
+      return { cupSeasonId, competitionId, round, label: labels[round]! };
     }
   }
   return null;

@@ -12,3 +12,5 @@ Allow: /
 
 User-agent: *
 Allow: /
+
+Sitemap: https://ultimate-club-sim.lovable.app/sitemap.xml

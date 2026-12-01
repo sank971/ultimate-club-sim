@@ -16,14 +16,16 @@ export interface ClubFinanceDelta {
 export async function processMatchdayFinances(
   admin: Admin,
   params: {
-    seasonId: string;
+    /** Saison de championnat de chaque club (pour l'écriture comptable). */
+    seasonIdByClub: Map<string, string>;
+    defaultSeasonId: string;
     clubIds: string[];
     homeMatches: { homeClubId: string; opponentName: string }[];
     date: string;
     rng: () => number;
   },
 ): Promise<ClubFinanceDelta[]> {
-  const { seasonId, clubIds, homeMatches, date, rng } = params;
+  const { seasonIdByClub, defaultSeasonId, clubIds, homeMatches, date, rng } = params;
 
   const [{ data: clubs }, { data: stadiums }, { data: contracts }] = await Promise.all([
     admin.from("clubs").select("id, name, balance, reputation").in("id", clubIds),
@@ -53,6 +55,7 @@ export async function processMatchdayFinances(
   }[] = [];
 
   for (const club of clubs ?? []) {
+    const seasonId = seasonIdByClub.get(club.id) ?? defaultSeasonId;
     const wages = wageByClub.get(club.id) ?? 0;
     let ticketing = 0;
     const homeMatch = homeByClub.get(club.id);

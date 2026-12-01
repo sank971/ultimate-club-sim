@@ -6,11 +6,13 @@ import { FORMATION_NAMES, ALL_POSITIONS } from "@/engine/positions";
 import type { TacticSettings, PositionCode } from "@/engine/positions";
 import type { LineupSlotAssignment } from "@/engine/lineup";
 import type { Json } from "@/integrations/supabase/types";
+import { loadSuspendedPlayers } from "./discipline.server";
 
 export interface SaveTacticsPayload {
   tactic: TacticSettings;
   slots: LineupSlotAssignment[];
   bench: string[];
+  captainId: string;
 }
 
 export const getTacticsSetup = createServerFn({ method: "GET" })
@@ -18,7 +20,7 @@ export const getTacticsSetup = createServerFn({ method: "GET" })
   .handler(async ({ context }) => {
     const { data: club } = await context.supabase
       .from("clubs")
-      .select("id, name, game_worlds(game_date)")
+      .select("id, name, world_id, game_worlds(game_date)")
       .eq("manager_id", context.userId)
       .maybeSingle();
     if (!club) return null;
@@ -54,15 +56,40 @@ export const getTacticsSetup = createServerFn({ method: "GET" })
           : ["00000000-0000-0000-0000-000000000000"],
       );
 
+    // Joueurs suspendus pour la prochaine journée (cartons du tour précédent).
+    const gameDate = (club.game_worlds as { game_date: string } | null)?.game_date ?? null;
+    let suspendedIds: string[] = [];
+    if (gameDate) {
+      const { data: season } = await context.supabase
+        .from("seasons")
+        .select("id, current_matchday, competition:competitions!inner(type)")
+        .eq("world_id", club.world_id)
+        .eq("status", "in_progress")
+        .eq("competition.type", "league")
+        .limit(1)
+        .maybeSingle();
+      if (season) {
+        const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+        const suspended = await loadSuspendedPlayers(supabaseAdmin, {
+          worldId: club.world_id,
+          leagueSeasonId: season.id,
+          lastMatchday: season.current_matchday,
+          gameDate,
+        });
+        const squadIds = new Set((players ?? []).map((p) => p.id));
+        suspendedIds = [...suspended].filter((id) => squadIds.has(id));
+      }
+    }
+
     return {
       clubId: club.id,
       clubName: club.name,
-      gameDate:
-        (club.game_worlds as { game_date: string } | null)?.game_date ?? null,
+      gameDate,
       players: players ?? [],
       tactic: tactic ?? null,
       lineup: lineup ?? null,
       injuries: injuries ?? [],
+      suspendedIds,
     };
   });
 
@@ -97,6 +124,9 @@ export const saveTacticsSetup = createServerFn({ method: "POST" })
       if (seen.has(s.playerId)) throw new Error("Joueur en double.");
       seen.add(s.playerId);
     }
+    const captainId = v.captainId;
+    if (typeof captainId !== "string" || !seen.has(captainId))
+      throw new Error("Le capitaine doit faire partie du onze titulaire.");
     const bench = Array.isArray(v.bench)
       ? v.bench.filter((b): b is string => typeof b === "string" && !seen.has(b)).slice(0, 7)
       : [];
@@ -119,6 +149,7 @@ export const saveTacticsSetup = createServerFn({ method: "POST" })
         compatibility: typeof s.compatibility === "number" ? s.compatibility : 1,
       })),
       bench,
+      captainId,
     };
   })
   .handler(async ({ data, context }) => {
@@ -168,6 +199,7 @@ export const saveTacticsSetup = createServerFn({ method: "POST" })
         formation: t.formation,
         slots: data.slots as unknown as Json,
         bench: data.bench as unknown as Json,
+        captain_id: data.captainId,
         updated_at: new Date().toISOString(),
       },
       { onConflict: "club_id" },

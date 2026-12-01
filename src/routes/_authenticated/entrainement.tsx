@@ -67,7 +67,47 @@ type PlayerSetup = {
   fatigue: number;
   focus: string;
   intensity: string;
+  progress: {
+    attribute: string;
+    old_value: number;
+    new_value: number;
+  }[];
 };
+
+function ProgressionCell({ progress }: { progress: PlayerSetup["progress"] }) {
+  const overallDelta = progress
+    .filter((entry) => entry.attribute === "overall")
+    .reduce((total, entry) => total + entry.new_value - entry.old_value, 0);
+  const attributeDelta = progress
+    .filter((entry) => entry.attribute !== "overall")
+    .reduce((total, entry) => total + entry.new_value - entry.old_value, 0);
+
+  if (overallDelta === 0 && attributeDelta === 0) {
+    return <span className="text-xs text-muted-foreground">—</span>;
+  }
+
+  const deltaLabel = (delta: number) => `${delta > 0 ? "+" : ""}${delta}`;
+  const deltaTone = (delta: number) =>
+    delta > 0 ? "text-success" : delta < 0 ? "text-destructive" : "text-muted-foreground";
+
+  return (
+    <div className="flex flex-wrap gap-x-2 gap-y-1 text-xs font-semibold">
+      {overallDelta !== 0 && (
+        <span className={deltaTone(overallDelta)} title="Évolution de la note générale">
+          Gén. {deltaLabel(overallDelta)}
+        </span>
+      )}
+      {attributeDelta !== 0 && (
+        <span
+          className={deltaTone(attributeDelta)}
+          title="Total des points d'attribut gagnés ou perdus"
+        >
+          Attributs {deltaLabel(attributeDelta)}
+        </span>
+      )}
+    </div>
+  );
+}
 
 function TrainingPage() {
   const fetchSetup = useServerFn(getTrainingSetup);
@@ -192,6 +232,12 @@ function TrainingPage() {
                   <th className="px-2 py-2.5">Fatigue</th>
                   <th className="px-2 py-2.5">Axe de travail</th>
                   <th className="px-4 py-2.5">Intensité</th>
+                  <th
+                    className="px-4 py-2.5"
+                    title="Gains enregistrés sur les quatre dernières semaines de jeu"
+                  >
+                    Progression (4 sem.)
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -270,6 +316,9 @@ function TrainingPage() {
                             </option>
                           ))}
                         </select>
+                      </td>
+                      <td className="px-4 py-2">
+                        <ProgressionCell progress={p.progress} />
                       </td>
                     </tr>
                   );

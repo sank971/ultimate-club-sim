@@ -9,8 +9,11 @@ import {
   makeTransferOffer,
   answerCounterOffer,
   answerIncomingOffer,
+  counterTransferOffer,
+  counterIncomingTransferOffer,
 } from "@/lib/transfers.functions";
 import { AppShell } from "@/components/AppShell";
+import { ContractNegotiationDialog } from "@/components/ContractNegotiationDialog";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -47,6 +50,15 @@ export const Route = createFileRoute("/_authenticated/transferts")({
 
 type Market = NonNullable<Awaited<ReturnType<typeof getTransferMarket>>>;
 type MarketPlayer = Market["players"][number];
+type PriceNegotiationTarget = {
+  offerId: string;
+  playerId: string;
+  playerName: string;
+  clubName: string;
+  side: "buy" | "sell";
+  referencePrice: number;
+  suggestedAmount: number;
+};
 
 function overallTone(overall: number): string {
   if (overall >= 78) return "text-accent border-accent/50";
@@ -60,6 +72,8 @@ function TransfersPage() {
   const sendOffer = useServerFn(makeTransferOffer);
   const answerCounter = useServerFn(answerCounterOffer);
   const answerIncomingFn = useServerFn(answerIncomingOffer);
+  const negotiateOutgoing = useServerFn(counterTransferOffer);
+  const negotiateIncoming = useServerFn(counterIncomingTransferOffer);
   const queryClient = useQueryClient();
 
   const { data, isLoading } = useQuery({
@@ -73,8 +87,63 @@ function TransfersPage() {
   const [offerTarget, setOfferTarget] = useState<MarketPlayer | null>(null);
   const [amount, setAmount] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [priceTarget, setPriceTarget] = useState<PriceNegotiationTarget | null>(null);
+  const [counterAmount, setCounterAmount] = useState("");
+  const [counterSubmitting, setCounterSubmitting] = useState(false);
+  // Indemnité acceptée : reste à négocier le contrat avec le joueur.
+  const [negotiation, setNegotiation] = useState<{ playerId: string; offerId: string } | null>(
+    null,
+  );
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ["transfer-market"] });
+
+  const openPriceNegotiation = (target: PriceNegotiationTarget) => {
+    setPriceTarget(target);
+    setCounterAmount(String(target.suggestedAmount));
+  };
+
+  const submitPriceCounter = async () => {
+    if (!priceTarget) return;
+    const value = Math.round(Number(counterAmount));
+    if (!Number.isFinite(value) || value <= 0) {
+      toast.error("Montant invalide");
+      return;
+    }
+
+    setCounterSubmitting(true);
+    try {
+      const request = {
+        data: { offerId: priceTarget.offerId, amount: value },
+      };
+      const res =
+        priceTarget.side === "buy"
+          ? await negotiateOutgoing(request)
+          : await negotiateIncoming(request);
+
+      if (res.status === "agreed") {
+        toast.success(res.message);
+        setNegotiation({ playerId: priceTarget.playerId, offerId: priceTarget.offerId });
+      } else if (res.status === "accepted") {
+        toast.success(res.message);
+      } else if (res.status === "countered") {
+        toast.warning(res.message);
+      } else {
+        toast.error(res.message);
+      }
+      setPriceTarget(null);
+      await Promise.all([
+        invalidate(),
+        queryClient.invalidateQueries({ queryKey: ["squad"] }),
+        queryClient.invalidateQueries({ queryKey: ["finances"] }),
+        queryClient.invalidateQueries({ queryKey: ["my-club"] }),
+        queryClient.invalidateQueries({ queryKey: ["player"] }),
+      ]);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Contre-proposition impossible");
+    } finally {
+      setCounterSubmitting(false);
+    }
+  };
 
   const submitOffer = async () => {
     if (!offerTarget) return;
@@ -89,10 +158,16 @@ function TransfersPage() {
         data: { playerId: offerTarget.id, amount: value },
       });
       if (res.status === "accepted") toast.success(res.message);
-      else if (res.status === "countered") toast.warning(res.message);
+      else if (res.status === "agreed") {
+        toast.success(res.message);
+        setNegotiation({ playerId: offerTarget.id, offerId: res.offerId });
+      } else if (res.status === "countered") toast.warning(res.message);
       else toast.error(res.message);
       setOfferTarget(null);
-      await invalidate();
+      await Promise.all([
+        invalidate(),
+        queryClient.invalidateQueries({ queryKey: ["player"] }),
+      ]);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Offre impossible");
     } finally {
@@ -100,12 +175,18 @@ function TransfersPage() {
     }
   };
 
-  const respondCounter = async (offerId: string, accept: boolean) => {
+  const respondCounter = async (offerId: string, accept: boolean, playerId: string) => {
     try {
       const res = await answerCounter({ data: { offerId, accept } });
-      if (res.status === "accepted") toast.success(res.message);
+      if (res.status === "agreed") {
+        toast.success(res.message);
+        setNegotiation({ playerId, offerId });
+      } else if (res.status === "accepted") toast.success(res.message);
       else toast(res.message);
-      await invalidate();
+      await Promise.all([
+        invalidate(),
+        queryClient.invalidateQueries({ queryKey: ["player"] }),
+      ]);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Réponse impossible");
     }
@@ -121,6 +202,7 @@ function TransfersPage() {
         queryClient.invalidateQueries({ queryKey: ["squad"] }),
         queryClient.invalidateQueries({ queryKey: ["finances"] }),
         queryClient.invalidateQueries({ queryKey: ["my-club"] }),
+        queryClient.invalidateQueries({ queryKey: ["player"] }),
       ]);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Réponse impossible");
@@ -134,6 +216,11 @@ function TransfersPage() {
       </AppShell>
     );
   }
+
+  // Offres qui attendent une action : contre-offre ou contrat à négocier.
+  const offersToHandle = data.offers.filter(
+    (o) => o.status === "countered" || o.status === "agreed",
+  ).length;
 
   const filtered = data.players
     .filter((p) => {
@@ -212,17 +299,17 @@ function TransfersPage() {
           <TabsTrigger value="market">Marché</TabsTrigger>
           <TabsTrigger value="offers">
             Mes offres
-            {data.offers.filter((o) => o.status === "countered").length > 0 && (
+            {offersToHandle > 0 && (
               <Badge variant="destructive" className="ml-2 text-[10px]">
-                {data.offers.filter((o) => o.status === "countered").length}
+                {offersToHandle}
               </Badge>
             )}
           </TabsTrigger>
           <TabsTrigger value="incoming">
             Offres reçues
-            {data.incoming.filter((o) => o.status === "pending").length > 0 && (
+            {data.incoming.filter((o) => o.status === "pending" || o.status === "countered").length > 0 && (
               <Badge variant="destructive" className="ml-2 text-[10px]">
-                {data.incoming.filter((o) => o.status === "pending").length}
+                {data.incoming.filter((o) => o.status === "pending" || o.status === "countered").length}
               </Badge>
             )}
           </TabsTrigger>
@@ -369,7 +456,17 @@ function TransfersPage() {
                       </span>
                       <div className="min-w-0 flex-1">
                         <p className="font-medium text-foreground">
-                          {player ? `${player.first_name} ${player.last_name}` : "Joueur"}
+                          {player ? (
+                            <Link
+                              to="/joueur/$playerId"
+                              params={{ playerId: o.player_id }}
+                              className="hover:text-accent"
+                            >
+                              {player.first_name} {player.last_name}
+                            </Link>
+                          ) : (
+                            "Joueur"
+                          )}
                           <span className="ml-2 text-xs text-muted-foreground">
                             → {toClub?.name ?? "?"}
                           </span>
@@ -391,18 +488,47 @@ function TransfersPage() {
                           <Button
                             size="sm"
                             disabled={!data.transferWindow.isOpen}
-                            onClick={() => respondCounter(o.id, true)}
+                            onClick={() => respondCounter(o.id, true, o.player_id)}
                           >
                             Accepter {formatMoney(o.counter_amount!)}
                           </Button>
                           <Button
                             size="sm"
                             variant="outline"
-                            onClick={() => respondCounter(o.id, false)}
+                            onClick={() => respondCounter(o.id, false, o.player_id)}
                           >
                             Refuser
                           </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={!data.transferWindow.isOpen}
+                            onClick={() =>
+                              openPriceNegotiation({
+                                offerId: o.id,
+                                playerId: o.player_id,
+                                playerName: player
+                                  ? `${player.first_name} ${player.last_name}`
+                                  : "ce joueur",
+                                clubName: toClub?.name ?? "le club vendeur",
+                                side: "buy",
+                                referencePrice: o.counter_amount!,
+                                suggestedAmount:
+                                  Math.round((o.counter_amount! * 0.95) / 10_000) * 10_000,
+                              })
+                            }
+                          >
+                            Négocier
+                          </Button>
                         </div>
+                      ) : o.status === "agreed" ? (
+                        <Button
+                          size="sm"
+                          disabled={!data.transferWindow.isOpen}
+                          onClick={() => setNegotiation({ playerId: o.player_id, offerId: o.id })}
+                        >
+                          Négocier le contrat
+                        </Button>
                       ) : (
                         <Badge
                           variant={
@@ -453,7 +579,17 @@ function TransfersPage() {
                       </span>
                       <div className="min-w-0 flex-1">
                         <p className="font-medium text-foreground">
-                          {player ? `${player.first_name} ${player.last_name}` : "Joueur"}
+                          {player ? (
+                            <Link
+                              to="/joueur/$playerId"
+                              params={{ playerId: o.player_id }}
+                              className="hover:text-accent"
+                            >
+                              {player.first_name} {player.last_name}
+                            </Link>
+                          ) : (
+                            "Joueur"
+                          )}
                           <span className="ml-2 text-xs text-muted-foreground">
                             ← {fromClub?.name ?? "?"}
                           </span>
@@ -461,7 +597,16 @@ function TransfersPage() {
                         <p className="text-xs text-muted-foreground">
                           Offre :{" "}
                           <span className="font-mono text-accent">{formatMoney(o.amount)}</span>
-                          {" · "}70 % reversés au budget transferts en cas de vente
+                          {o.status === "countered" && o.counter_amount != null ? (
+                            <>
+                              {" · "}Contre-offre du club :{" "}
+                              <span className="font-mono text-warning">
+                                {formatMoney(o.counter_amount)}
+                              </span>
+                            </>
+                          ) : (
+                            " · 70 % reversés au budget transferts en cas de vente"
+                          )}
                         </p>
                       </div>
                       {o.status === "pending" ? (
@@ -472,6 +617,44 @@ function TransfersPage() {
                             onClick={() => respondIncoming(o.id, true)}
                           >
                             Vendre {formatMoney(o.amount)}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={!data.transferWindow.isOpen}
+                            onClick={() =>
+                              openPriceNegotiation({
+                                offerId: o.id,
+                                playerId: o.player_id,
+                                playerName: player
+                                  ? `${player.first_name} ${player.last_name}`
+                                  : "ce joueur",
+                                clubName: fromClub?.name ?? "le club acheteur",
+                                side: "sell",
+                                referencePrice: o.amount,
+                                suggestedAmount:
+                                  Math.round((o.amount * 1.1) / 10_000) * 10_000,
+                              })
+                            }
+                          >
+                            Négocier
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => respondIncoming(o.id, false)}
+                          >
+                            Refuser
+                          </Button>
+                        </div>
+                      ) : o.status === "countered" ? (
+                        <div className="flex gap-2">
+                          <Button
+                            size="sm"
+                            disabled={!data.transferWindow.isOpen}
+                            onClick={() => respondIncoming(o.id, true)}
+                          >
+                            Accepter {formatMoney(o.counter_amount!)}
                           </Button>
                           <Button
                             size="sm"
@@ -494,6 +677,22 @@ function TransfersPage() {
           )}
         </TabsContent>
       </Tabs>
+
+      <ContractNegotiationDialog
+        playerId={negotiation?.playerId ?? null}
+        offerId={negotiation?.offerId ?? null}
+        open={negotiation != null}
+        onOpenChange={(open) => !open && setNegotiation(null)}
+        onSigned={() => {
+          void Promise.all([
+            invalidate(),
+            queryClient.invalidateQueries({ queryKey: ["squad"] }),
+            queryClient.invalidateQueries({ queryKey: ["finances"] }),
+            queryClient.invalidateQueries({ queryKey: ["my-club"] }),
+            queryClient.invalidateQueries({ queryKey: ["player"] }),
+          ]);
+        }}
+      />
 
       {/* Dialogue d'offre */}
       <Dialog open={offerTarget != null} onOpenChange={(open) => !open && setOfferTarget(null)}>
@@ -544,6 +743,57 @@ function TransfersPage() {
             <Button onClick={submitOffer} disabled={submitting}>
               <Send className="size-4" />
               {submitting ? "Envoi…" : "Envoyer l'offre"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={priceTarget != null}
+        onOpenChange={(open) => !open && setPriceTarget(null)}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle className="font-display">
+              Négocier {priceTarget?.side === "buy" ? "l'achat" : "la vente"} de{" "}
+              {priceTarget?.playerName}
+            </DialogTitle>
+            <DialogDescription>
+              {priceTarget?.side === "buy"
+                ? `${priceTarget.clubName} réclame `
+                : `${priceTarget?.clubName} propose `}
+              <span className="font-mono text-accent">
+                {priceTarget ? formatMoney(priceTarget.referencePrice) : "—"}
+              </span>
+              {priceTarget?.side === "buy"
+                ? ". Proposez un nouveau prix ; le club vendeur l'acceptera ou la refusera."
+                : ". Proposez un nouveau prix ; le club acheteur peut accepter, faire une dernière contre-offre ou refuser."}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <Input
+              type="number"
+              min={1}
+              step={10_000}
+              value={counterAmount}
+              onChange={(e) => setCounterAmount(e.target.value)}
+              placeholder="Montant en €"
+            />
+            {priceTarget && (
+              <p className="text-xs text-muted-foreground">
+                {priceTarget.side === "buy"
+                  ? `Votre budget transferts : ${formatMoney(data.club.transfer_budget)}`
+                  : "Le club acheteur évaluera votre prix selon son budget et son profil."}
+              </p>
+            )}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setPriceTarget(null)}>
+              Annuler
+            </Button>
+            <Button onClick={submitPriceCounter} disabled={counterSubmitting}>
+              <Send className="size-4" />
+              {counterSubmitting ? "Négociation…" : "Envoyer la contre-offre"}
             </Button>
           </DialogFooter>
         </DialogContent>
